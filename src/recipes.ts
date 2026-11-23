@@ -24,6 +24,9 @@ export const recipes: Record<string, string[]> = {
     // into the New Client Onboarding folder (skipped for other packages).
     'clickup.onboarding_list',
     'clickup.master_tracker',
+    // The folder's one working list ("Client Work"), seeded with the program's
+    // dated deliverables for the year (lib/deliverables.ts).
+    'clickup.client_work',
     'drive.create_folders',
     'namecheap.purchase_domain',
     'mailgun.add_domain',
@@ -39,6 +42,8 @@ export const recipes: Record<string, string[]> = {
     // All three fail soft - WhizHQ being down or un-deployed never holds up the
     // rest of Wave 1 (they are absent from phase0.gate's dependencies on purpose).
     'whizhq.create_client',
+    // Link the ClickUp folder to the WhizHQ client and add its Client Panel view.
+    'whizhq.clickup_folder',
     'whizhq.site_bootstrap',
     // One consolidated Slack post (assets + links + detected platform). Replaces
     // the old sale-summary / profile reposts - the Zap already posts the form.

@@ -27,8 +27,9 @@
 Three separate ClickUp things get created per Wave 1 run - don't confuse them:
 
 1. **`clickup.clone_template`** — the client's ongoing work FOLDER, cloned from
-   the folder template into the template space (SEO / Account Management / Ads
-   Coordination / ... lists + the Master Record doc). Stored on
+   the folder template into the template space (since 2026-11-23 one "Client
+   Work" list + the Master Record doc; see "Client folder: one list and the
+   Client Panel"). Stored on
    `onboarding_runs.clickup_folder_id`.
 2. **`clickup.onboarding_list`** — **programs that have a sample list.**
    Duplicates "<Program> - Onboarding Sample" into the folder
@@ -189,6 +190,39 @@ Still outstanding, both human jobs in ClickUp:
   them yet**, and it still creates a Slack channel for every submission. Both
   need an edit in Zapier (Tyler's login).
 - **The plan is free, not starter**, whatever `render.yaml` says. It sleeps.
+
+## Client folder: one list and the Client Panel (2026-11-23)
+
+- **Why:** a usage pull found 478 of 804 client-folder lists empty. Of the
+  template's six service lists only Account Management was used, mostly for the
+  template's own setup checklist. Real work lives in shared trackers (Website
+  Requests, the Lifecycle Tracker, the Master Account Tracker) and in one list
+  per client of contract deliverables (Vanessa's pattern).
+- **New folder template** `t-1600320000035427` ("Client Folder - Client Work
+  (Nov 2026)", saved from "Client Template Folder" `90174808188`): ONE list,
+  "Client Work", with a `Service` dropdown (Account, SEO, GBP & Reviews,
+  Content & Blog, Newsletter & Email, Social & Creative, PR & Events, Ads,
+  Website, Reporting), the `{{Client Name}} Master Record` doc, and an Overview
+  of Tasks Due Soon, Overdue Tasks and a Task List. `CLICKUP_FOLDER_TEMPLATE_ID`
+  in Render points at it. The six old lists are archived in the template folder.
+- **`clickup.client_work`** finds or creates "Client Work" and its Service field
+  (POST `/list/{id}/field`, live though undocumented), then adds the program's
+  dated deliverables from `src/lib/deliverables.ts`: the year's press releases
+  after the first, events, design projects, award nominations, lead magnet. Not
+  the first 90 days (the onboarding checklist has those) and not monthly
+  production (WhizHQ tracks blogs, GBP posts, newsletters, reports). A cloned
+  folder reads as deleted with no lists for a few seconds, so the step retries
+  twice before creating anything (`maxAttempts` 4).
+- **`whizhq.clickup_folder`** calls WhizHQ `POST /api/automation/clients/clickup-folder`,
+  which links the folder and Drive folder to the client, adds the folder's
+  "Client Panel" Embed view (WhizHQ `/cu/<token>`: health, open work, this
+  month's deliverables, website status, program, links), and renames the
+  template doc to "<client> Master Record" (`PUT /view/{docId}` renames a doc,
+  which the v3 Docs API cannot). Idempotent. A ClickUp failure there comes back
+  as `clickup_error`, is logged as a warn and shown on the roll-up, and
+  WhizHQ's Onboarding Manager re-tries the view on its next live run.
+- ClickUp caps default views at 5 on this plan, so the panel is a named tab,
+  not the folder's default view.
 
 ## Zap channel id is not an "existing channel" (2026-11-23)
 

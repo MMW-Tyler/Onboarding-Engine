@@ -4,6 +4,7 @@ import { callApi } from '../../lib/http.js';
 import { config } from '../../config.js';
 import { packageKeyOf, packageOf, type PackageDefinition } from '../../lib/packages.js';
 import { profileOf, siblingOutput, simId, simulated } from './util.js';
+import { CLIENT_WORK_DESCRIPTION, CLIENT_WORK_LIST, SERVICE_COLORS, SERVICE_OPTIONS, deliverablesFor } from '../../lib/deliverables.js';
 
 /**
  * ClickUp workers (spec section 08 + section 13, one-directional mirror).
@@ -105,10 +106,10 @@ function findPage(pages: DocPage[], pred: (p: DocPage) => boolean): DocPage | nu
  * the template title ("{Client Name} Master Record"); we rename that page to the
  * real client name so the open doc reads correctly.
  *
- * NOTE: ClickUp's public API has no endpoint to rename a Doc's top-level name,
- * so the folder's doc-list label keeps its "{{Client Name}} Master Record
- * (copy)" artifact - that one stays a manual tidy-up. We rename the page (the
- * in-doc title + what search indexes), which is the most the API allows.
+ * The doc's own name (the folder's doc-list label) is renamed by WhizHQ when
+ * whizhq.clickup_folder wires the folder (core/clickup-folder-setup.js):
+ * PUT /view/{docId} with { name, type: "doc", parent } renames it, which the
+ * v3 Docs API cannot. Here we rename the root page (the in-doc title).
  * Requires CLICKUP_TEAM_ID (the v3 Docs API is workspace-scoped).
  */
 async function renameMasterDoc(ctx: StepContext, folderId: string, name: string): Promise<Record<string, unknown>> {
@@ -827,6 +828,132 @@ async function masterTrackerDry(ctx: StepContext): Promise<Record<string, unknow
   });
 }
 
+// --- client_work: the folder's one working list, seeded with the program ------
+//
+// The folder template used to carry six service lists; nobody worked in five
+// of them (see lib/deliverables.ts for the numbers). The template now carries
+// one list, "Client Work", with a Service dropdown. This step makes sure that
+// list and field exist (a folder cloned from an older template gets them
+// added) and adds the program's dated deliverables for the year.
+//
+// Re-runnable: the list and field are found by name, and a task already in the
+// list with the same name is skipped.
+
+function folderIdOf(ctx: StepContext, cloneOut: Record<string, unknown> | null | undefined): string | undefined {
+  const fromRun = ctx.run.clickup_folder_id as string | undefined;
+  const fromStep = cloneOut?.folder_id as string | undefined;
+  return (fromRun || fromStep || undefined) ?? undefined;
+}
+
+/** The program start date (intake answer), else the day the run was created. */
+function programStartMs(ctx: StepContext): number {
+  const p = profileOf(ctx.run);
+  const fromIntake = parseDateMs(p.start_date);
+  if (fromIntake !== undefined) return fromIntake;
+  const created = Date.parse(String((ctx.run as unknown as { created_at?: string }).created_at ?? ''));
+  const d = new Date(Number.isFinite(created) ? created : Date.now());
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+async function ensureClientWorkList(ctx: StepContext, folderId: string): Promise<{ listId: string; created: boolean }> {
+  // A folder cloned from a template is filled in asynchronously: for several
+  // seconds ClickUp reports it as deleted with no lists (seen 2026-11-23).
+  // Creating "Client Work" then would leave two once the template's own copy
+  // lands, so wait (the step retries) until the folder settles.
+  const folder = await callApi<any>(ctx, `${CU}/folder/${folderId}`, 'clickup.folder.get', { headers: authHeader() });
+  const settling = folder.body?.deleted === true || !(folder.body?.lists ?? []).length;
+  if (settling && ctx.attempt < 3) throw new Error('clickup.client_work: the cloned folder is still being filled in by ClickUp; retrying');
+  await sleep(1500);
+  const res = await callApi<any>(ctx, `${CU}/folder/${folderId}/list?archived=false`, 'clickup.folder.lists', { headers: authHeader() });
+  const lists = (res.body?.lists ?? []) as { id: string; name: string }[];
+  const found = lists.find((l) => l.name.trim().toLowerCase() === CLIENT_WORK_LIST.toLowerCase());
+  if (found) return { listId: String(found.id), created: false };
+  const made = await callApi<any>(ctx, `${CU}/folder/${folderId}/list`, 'clickup.list.create', {
+    method: 'POST', headers: authHeader(), json: { name: CLIENT_WORK_LIST, content: CLIENT_WORK_DESCRIPTION },
+  });
+  return { listId: String(made.body?.id), created: true };
+}
+
+/** The Service dropdown on the list (created when missing), with option ids by name. */
+async function ensureServiceField(ctx: StepContext, listId: string): Promise<{ fieldId: string; options: Map<string, string>; created: boolean }> {
+  const read = (f: CuField) => new Map((f.type_config?.options ?? []).map((o) => [String(o.name ?? o.label ?? ''), o.id]));
+  const existing = (await listFields(ctx, listId)).find((f) => f.name === 'Service' && f.type === 'drop_down');
+  if (existing) return { fieldId: existing.id, options: read(existing), created: false };
+  // POST /list/{id}/field is not in ClickUp's v2 docs but is live (checked
+  // 2026-11-23); it is what the UI's "add field to this list" calls.
+  const made = await callApi<any>(ctx, `${CU}/list/${listId}/field`, 'clickup.field.create', {
+    method: 'POST', headers: authHeader(),
+    json: {
+      name: 'Service', type: 'drop_down',
+      type_config: { options: SERVICE_OPTIONS.map((name) => ({ name, color: SERVICE_COLORS[name] })) },
+    },
+  });
+  const field = (made.body?.field ?? made.body) as CuField;
+  if (!field?.id) throw new Error('clickup.client_work: ClickUp did not return the new Service field');
+  // The create response may omit option ids; read the field back to get them.
+  const back = (await listFields(ctx, listId)).find((f) => f.id === field.id) ?? field;
+  return { fieldId: field.id, options: read(back), created: true };
+}
+
+async function clientWorkReal(ctx: StepContext): Promise<Record<string, unknown>> {
+  const clone = await siblingOutput(ctx.run.id, 'clickup.clone_template');
+  const folderId = folderIdOf(ctx, clone?.output);
+  if (!folderId) throw new Error('clickup.client_work: no ClickUp folder on this run (clickup.clone_template has no folder_id)');
+
+  const { listId, created } = await ensureClientWorkList(ctx, folderId);
+  const service = await ensureServiceField(ctx, listId);
+
+  const pkg = packageKeyOf(packageTextOf(ctx.run));
+  const startMs = programStartMs(ctx);
+  const wanted = deliverablesFor(pkg, startMs);
+  const have = new Set((await listTasks(ctx, listId)).map((t) => t.name.trim().toLowerCase()));
+
+  let made = 0;
+  const skipped: string[] = [];
+  const unmapped = new Set<string>();
+  for (const d of wanted) {
+    if (have.has(d.name.trim().toLowerCase())) { skipped.push(d.name); continue; }
+    const optionId = service.options.get(d.service);
+    if (!optionId) unmapped.add(d.service);
+    await callApi(ctx, `${CU}/list/${listId}/task`, 'clickup.task.create', {
+      method: 'POST', headers: authHeader(),
+      json: {
+        name: d.name,
+        description: d.description,
+        due_date: d.dueMs,
+        due_date_time: false,
+        ...(optionId ? { custom_fields: [{ id: service.fieldId, value: optionId }] } : {}),
+      },
+    });
+    made++;
+    await sleepBetweenWrites();
+  }
+  if (unmapped.size) {
+    await ctx.logEvent({ level: 'warn', endpoint: 'clickup.client_work', parsed_error: `Service options missing on the list: ${[...unmapped].join(', ')}; those tasks were added without a Service` });
+  }
+  return {
+    folder_id: folderId,
+    list_id: listId,
+    list_created: created,
+    service_field_created: service.created,
+    program: pkg,
+    start_date: new Date(startMs).toISOString().slice(0, 10),
+    deliverables_added: made,
+    deliverables_already_there: skipped.length,
+  };
+}
+
+async function clientWorkDry(ctx: StepContext): Promise<Record<string, unknown>> {
+  const pkg = packageKeyOf(packageTextOf(ctx.run));
+  const wanted = deliverablesFor(pkg, programStartMs(ctx));
+  return simulated({
+    list_id: simId('list'),
+    program: pkg,
+    deliverables_added: wanted.length,
+    would_add: wanted.map((d) => `${new Date(d.dueMs).toISOString().slice(0, 10)}  ${d.service}: ${d.name}`),
+  });
+}
+
 export const clickupSteps: Step[] = [
   {
     key: 'clickup.clone_template', wave: 1, safetyClass: 'reversible-write', dependsOn: [], maxAttempts: 3,
@@ -848,5 +975,14 @@ export const clickupSteps: Step[] = [
     softDependsOn: ['clickup.onboarding_list', 'crawl.detect_platform'],
     maxAttempts: 3,
     isApplicable: () => true, runReal: masterTrackerReal, runDry: masterTrackerDry,
+  },
+  {
+    // The folder's one working list, seeded with the program's deliverables.
+    key: 'clickup.client_work', wave: 1, safetyClass: 'reversible-write',
+    dependsOn: ['clickup.clone_template', 'profile.normalize_intake'],
+    // Two of these are spent waiting for a freshly cloned folder to settle
+    // (ensureClientWorkList), so a real failure still gets two tries.
+    maxAttempts: 4,
+    isApplicable: () => true, runReal: clientWorkReal, runDry: clientWorkDry,
   },
 ];

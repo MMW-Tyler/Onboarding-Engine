@@ -548,6 +548,49 @@ async function crawlReportDry(ctx: StepContext): Promise<Record<string, unknown>
   });
 }
 
+// --- clickup_folder: wire the client's ClickUp folder to WhizHQ -------------
+//
+// POST /api/automation/clients/clickup-folder links the folder (and Drive
+// folder) to the WhizHQ client, adds the folder's "Client Panel" Embed view
+// (WhizHQ's live account panel), and renames the template's Master Record doc.
+// Idempotent on WhizHQ's side, so a retry is safe. A ClickUp-side failure comes
+// back as clickupError with a 200: logged as a warn, the step still succeeds,
+// and WhizHQ's Onboarding Manager re-tries the view on its next live run.
+
+async function clickupFolderReal(ctx: StepContext): Promise<Record<string, unknown>> {
+  const { clientId } = whizhqLinkOf(ctx.run);
+  if (!clientId) return { wired: false, reason: 'no WhizHQ client on this run (whizhq.create_client did not succeed)' };
+  const clone = await siblingOutput(ctx.run.id, 'clickup.clone_template');
+  const folderId = (ctx.run.clickup_folder_id as string | undefined) || (clone?.output?.folder_id as string | undefined);
+  if (!folderId) return { wired: false, reason: 'no ClickUp folder on this run' };
+  const driveFolderId = (ctx.run.drive_root_folder_id as string | undefined) || undefined;
+
+  const res = await whizCall<any>(ctx, '/api/automation/clients/clickup-folder', 'whizhq.clients.clickup_folder', {
+    method: 'POST',
+    json: { clientId, folderId: String(folderId), folderName: ctx.run.client_name ?? undefined, ...(driveFolderId ? { driveFolderId } : {}) },
+  });
+  if (res?.clickupError) {
+    await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.clickup_folder', parsed_error: `Folder linked in WhizHQ, but the ClickUp view was not added: ${res.clickupError}` });
+  }
+  return {
+    wired: true,
+    folder_id: String(folderId),
+    panel_url: res?.panelUrl ?? null,
+    view_id: res?.viewId ?? null,
+    view_created: res?.viewCreated ?? null,
+    renamed_docs: res?.renamedDocs ?? [],
+    clickup_error: res?.clickupError ?? null,
+  };
+}
+
+async function clickupFolderDry(ctx: StepContext): Promise<Record<string, unknown>> {
+  return simulated({
+    wired: false,
+    folder_id: (ctx.run.clickup_folder_id as string | undefined) ?? null,
+    note: 'would link the ClickUp folder to the WhizHQ client and add the Client Panel view',
+  });
+}
+
 // --- registration ----------------------------------------------------------
 
 export const whizhqSteps: Step[] = [
@@ -588,6 +631,21 @@ export const whizhqSteps: Step[] = [
     isApplicable: applicableWhenConfigured,
     runReal: siteBootstrapReal,
     runDry: siteBootstrapDry,
+  },
+  {
+    // Link the ClickUp folder to the WhizHQ client and add the folder's Client
+    // Panel view. Hard on both halves it joins; SOFT on Drive (its id rides
+    // along when known) and on client_work (ordering only, so the panel's first
+    // load already shows the program's deliverables).
+    key: 'whizhq.clickup_folder',
+    wave: 1,
+    safetyClass: 'reversible-write',
+    dependsOn: ['whizhq.create_client', 'clickup.clone_template'],
+    softDependsOn: ['drive.create_folders', 'clickup.client_work'],
+    maxAttempts: 2,
+    isApplicable: applicableWhenConfigured,
+    runReal: clickupFolderReal,
+    runDry: clickupFolderDry,
   },
   {
     // Wait for the crawl + both autofill passes, then reply in the roll-up

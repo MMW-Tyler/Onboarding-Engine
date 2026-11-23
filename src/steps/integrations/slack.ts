@@ -537,6 +537,8 @@ const W1_ASSET_STEPS = [
   'clickup.clone_template',
   'clickup.onboarding_list',
   'clickup.master_tracker',
+  'clickup.client_work',
+  'whizhq.clickup_folder',
   'drive.create_folders',
   'ghl.provision_subaccount',
   'namecheap.purchase_domain',
@@ -868,6 +870,17 @@ export function buildWave1Content(
   }
   const taskId = out('clickup.master_tracker').task_id as string | undefined;
   if (taskId) assetLines.push(`${rollupEmoji(stat('clickup.master_tracker'))}  *ClickUp tracker*  —  ${val(`https://app.clickup.com/t/${taskId}`, 'Open task')}`);
+  const work = out('clickup.client_work');
+  if (work.list_id && team && stat('clickup.client_work') !== 'skipped') {
+    const n = Number(work.deliverables_added ?? 0) + Number(work.deliverables_already_there ?? 0);
+    assetLines.push(`${rollupEmoji(stat('clickup.client_work'))}  *ClickUp Client Work*  -  ${val(`https://app.clickup.com/${team}/v/li/${work.list_id}`, 'Open list')} · ${n} program deliverable${n === 1 ? '' : 's'} dated for the year`);
+  }
+  const panel = out('whizhq.clickup_folder');
+  if (panel.wired && panel.view_id && folderId && team) {
+    assetLines.push(`${rollupEmoji(stat('whizhq.clickup_folder'))}  *Client Panel*  -  added to the ClickUp folder (${val(`https://app.clickup.com/${team}/v/f/${folderId}`, 'open the folder')}, Client Panel tab): health, deliverables, website status and links from WhizHQ`);
+  } else if (panel.clickup_error) {
+    assetLines.push(`:warning:  *Client Panel*  -  folder linked in WhizHQ, but the ClickUp view was not added: ${panel.clickup_error}`);
+  }
 
   const driveId = r.drive_root_folder_id as string | undefined;
   if (driveId) {
@@ -1043,6 +1056,7 @@ export const slackSteps: Step[] = [
     dependsOn: ['slack.create_channel'],
     softDependsOn: [
       'hubspot.upsert', 'clickup.clone_template', 'clickup.onboarding_list', 'clickup.master_tracker',
+      'clickup.client_work', 'whizhq.clickup_folder',
       'drive.create_folders', 'ghl.provision_subaccount', 'crawl.detect_platform',
       // The client dashboard link comes from here. NOT whizhq.site_bootstrap or
       // whizhq.crawl_report: crawl_report waits on this roll-up so it can reply
