@@ -70,7 +70,20 @@ describe('deterministic intake mapping (real Sales Intake fields)', () => {
     expect(profile.existing_slack_channel_link).toContain('C0A74B923P0');
     expect(profile.existing_drive_folder_link).toContain('1BXEVtSSsbqJFf4SIRAGjR25OP8yKzRz2');
     expect(profile.website_url).toBe('https://o-aestheticsandwellness.com/');
-    expect(toAI.map((f) => f.raw_label)).toEqual(['slack_channel_id']);
+    // Zap plumbing is skipped outright: sent to the AI it got filed as the
+    // existing channel and made a new client look like a returning one.
+    expect(toAI).toEqual([]);
+  });
+
+  it('never routes the zap channel id into the profile or to the AI', () => {
+    const { profile, toAI } = mapDeterministic({
+      'Name Of Office': 'Promessa Health',
+      slack_channel_id: 'C0CL6LB1STF',
+      'Slack Channel ID': 'C0CL6LB1STF',
+    }, 'intake');
+    expect(profile.existing_slack_channel_link).toBeUndefined();
+    expect(Object.values(profile)).not.toContain('C0CL6LB1STF');
+    expect(toAI).toEqual([]);
   });
 
   it('does not read an existing-channel URL as the website', () => {

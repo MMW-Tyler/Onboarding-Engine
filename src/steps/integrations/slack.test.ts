@@ -178,6 +178,25 @@ describe('buildWave1Content - returning clients', () => {
     expect(c.assetLines.join('\n')).toContain('Open existing Drive folder');
   });
 
+  it('does not call the channel the zap just made an existing one (Nov 2026 bug)', () => {
+    // What two new clients' runs stored: the AI mapper had filed the zap's own
+    // slack_channel_id as the "existing channel" answer.
+    const c = buildWave1Content(
+      {
+        id: 'run-11',
+        client_name: 'Promessa Health',
+        slack_channel_id: 'C0CL6LB1STF',
+        raw_intake_json: { 'Name Of Office': 'Promessa Health', slack_channel_id: 'C0CL6LB1STF' },
+        client_profile_json: { existing_slack_channel_link: 'C0CL6LB1STF' },
+      },
+      rows({ 'drive.create_folders': { status: 'succeeded', output_json: {} } }),
+      true,
+    );
+    expect(c.returningLines).toEqual([]);
+    expect(c.assetLines[0]).toContain('this channel');
+    expect(c.assetLines[0]).not.toContain('reused');
+  });
+
   it('names the extra channel Zapier made, so it can be archived', () => {
     const c = buildWave1Content(returningRun({ zap_created_channel_id: 'C0CANTAD77S' }), rows(), true);
     expect(c.returningLines.join('\n')).toContain('Zapier also created a new channel (<#C0CANTAD77S>)');

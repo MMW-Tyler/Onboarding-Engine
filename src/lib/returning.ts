@@ -60,10 +60,40 @@ export interface ReturningAnswers {
   driveFolderId: string | null;
 }
 
-/** Read the returning-client answers from a normalized intake profile. */
-export function readReturningAnswers(profile: Record<string, unknown>): ReturningAnswers {
+/**
+ * The Slack channel id the intake zap passes for the channel it just CREATED
+ * (its own "slack_channel_id" field), from the raw intake payload. Matches any
+ * reasonable label spelling. Real ids are C/G + uppercase, but Zapier test
+ * data sometimes substitutes other formats, so any plausible id (>= 6
+ * alphanumeric chars) is accepted and the Slack API rejects a bad one.
+ *
+ * The returning-client "existing Slack channel" answer is a different field
+ * and is never returned here.
+ */
+export function zapChannelFrom(body: Record<string, unknown> | null | undefined): string | null {
+  for (const [label, value] of Object.entries(body ?? {})) {
+    if (!/slack.*(channel|chan).*id|^channel[_ ]?id$/i.test(label)) continue;
+    if (/existing|current|previous|returning/i.test(label)) continue;
+    if (typeof value !== 'string') continue;
+    const v = value.trim();
+    if (/^[A-Z0-9]{6,}$/i.test(v)) return v;
+  }
+  return null;
+}
+
+/**
+ * Read the returning-client answers from a normalized intake profile.
+ *
+ * `zapChannelId` is the channel the intake zap created for this submission. An
+ * "existing channel" answer that IS that channel is not an existing channel:
+ * it is the brand-new one, mislabelled. That happened on two new clients in
+ * Nov 2026 (the AI field mapper filed the zap's slack_channel_id under
+ * existing_slack_channel_link) and the roll-up called a new channel "reused".
+ */
+export function readReturningAnswers(profile: Record<string, unknown>, zapChannelId?: string | null): ReturningAnswers {
   const str = (k: string) => (typeof profile[k] === 'string' && (profile[k] as string).trim() ? (profile[k] as string).trim() : null);
-  const slackAnswer = str('existing_slack_channel_link');
+  let slackAnswer = str('existing_slack_channel_link');
+  if (slackAnswer && zapChannelId && slackChannelIdFrom(slackAnswer) === zapChannelId.toUpperCase()) slackAnswer = null;
   const driveAnswer = str('existing_drive_folder_link');
   return {
     saidExisting: isYesAnswer(str('existing_client')),

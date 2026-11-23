@@ -224,6 +224,25 @@ function normLabel(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+/**
+ * Intake fields that are zap plumbing, not answers: the id of the Slack channel
+ * the zap itself just created. The webhook reads it straight from the raw
+ * payload (lib/returning.ts zapChannelFrom), so it never belongs in the profile.
+ * It used to fall through to the AI mapper, which filed it as
+ * existing_slack_channel_link and made every new client look like a returning
+ * one ("Reused the existing Slack channel", Nov 2026).
+ */
+const INTAKE_PLUMBING = /^(slack )?(channel|chan) id$/;
+
+/**
+ * Keys only a deterministic rule may fill. The returning-client answers come
+ * from three explicit form questions with their own rules; any other field the
+ * AI guesses into them (a channel id, a Drive link in notes) would make a new
+ * client look like a returning one, which reuses or warns about the wrong
+ * Slack channel and Drive folder.
+ */
+const NOT_FOR_AI = new Set(['existing_client', 'existing_slack_channel_link', 'existing_drive_folder_link']);
+
 function isSensitive(key: string, keys: CanonicalKey[]): boolean {
   if (SENSITIVE_KEYS.has(key)) return true;
   return keys.find((k) => k.key === key)?.sensitive === true;
@@ -262,6 +281,7 @@ export function mapDeterministic(
     if (value == null || value === '') continue;
     const v = String(value);
     const norm = normLabel(label);
+    if (schema === 'intake' && INTAKE_PLUMBING.test(norm)) continue;
     const rule = rules.find(([re]) => re.test(norm));
     if (!rule) {
       toAI.push({ raw_label: label, raw_value: v });
@@ -308,7 +328,9 @@ export async function normalizeProfile(
     try {
       mappings = await normalizeFields({
         systemText,
-        canonicalKeys: keys.map((k) => ({ key: k.key, description: k.description, sensitive: k.sensitive })),
+        canonicalKeys: keys
+          .filter((k) => !NOT_FOR_AI.has(k.key))
+          .map((k) => ({ key: k.key, description: k.description, sensitive: k.sensitive })),
         unmappedFields: toAI,
       });
     } catch {
@@ -319,6 +341,10 @@ export async function normalizeProfile(
     const byLabel = new Map(mappings.map((m) => [m.raw_label, m]));
     for (const f of toAI) {
       const m = byLabel.get(f.raw_label);
+      if (m && NOT_FOR_AI.has(m.chosen_key)) {
+        unmapped.push({ ...f, reason: `ai_not_allowed:${m.chosen_key}` });
+        continue;
+      }
       if (!m || m.chosen_key === 'UNMAPPED' || m.confidence < 0.6) {
         if (m) unmapped.push({ ...f, reason: m.chosen_key === 'UNMAPPED' ? 'unmapped' : `low_confidence_${m.confidence}` });
         else unmapped.push({ ...f, reason: 'not_returned' });

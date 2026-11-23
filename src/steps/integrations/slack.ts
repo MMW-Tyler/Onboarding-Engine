@@ -4,7 +4,7 @@ import { callApi } from '../../lib/http.js';
 import { config } from '../../config.js';
 import { profileOf, siblingOutput, simId, simulated, slugifyChannel, chunkText } from './util.js';
 import { SCHEMAS } from '../../profile/canonical.js';
-import { readReturningAnswers, findPriorRun, type RunSummary } from '../../lib/returning.js';
+import { readReturningAnswers, findPriorRun, zapChannelFrom, type RunSummary } from '../../lib/returning.js';
 import { lifecycleSummary } from './hubspot.js';
 
 /**
@@ -658,7 +658,7 @@ export function returningClientLines(
   asLinks: boolean,
 ): string[] {
   const profile = (r.client_profile_json ?? {}) as Record<string, any>;
-  const ans = readReturningAnswers(profile);
+  const ans = readReturningAnswers(profile, zapChannelFrom(r.raw_intake_json));
   if (!ans.saidExisting && !ans.slackChannelId && !ans.driveFolderId && !prior) return [];
 
   const out = (k: string) => (byKey.get(k)?.output_json ?? {}) as Record<string, any>;
@@ -790,7 +790,7 @@ export function buildWave1Content(
   }
 
   const assetLines: string[] = [];
-  const returning = readReturningAnswers(profile);
+  const returning = readReturningAnswers(profile, zapChannelFrom(r.raw_intake_json));
   const reusedChannel = !!returning.slackChannelId && r.slack_channel_id === returning.slackChannelId;
   assetLines.push(
     `${rollupEmoji(stat('slack.create_channel'))}  *Slack channel*  —  ` +

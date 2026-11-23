@@ -4,7 +4,7 @@ import { db } from '../supabase.js';
 import { createRun, addStepsToRun } from '../engine/runs.js';
 import { extractWebsiteDomain, toHost, looksLikeDomain } from '../lib/domain.js';
 import { isOnboardingPackage } from '../lib/packages.js';
-import { readReturningAnswers } from '../lib/returning.js';
+import { readReturningAnswers, zapChannelFrom } from '../lib/returning.js';
 import { mapDeterministic } from '../profile/canonical.js';
 import { resolveClientFormLabels } from '../lib/formLabels.js';
 
@@ -40,23 +40,6 @@ function practiceNameFromBody(body: Record<string, unknown>): string | null {
   for (const [label, value] of Object.entries(body)) {
     if (!/legal name|name of (your )?(business|practice|office)/i.test(label)) continue;
     if (typeof value === 'string' && value.trim()) return value.trim();
-  }
-  return null;
-}
-
-/** Pull a Slack channel ID Zapier may pass in the intake payload. Matches any
- *  reasonable label spelling. Slack real IDs are C/G + uppercase, but Zapier
- *  test data sometimes substitutes other formats - accept any plausible ID
- *  (>= 6 alphanumeric chars) and let the Slack API itself reject if it's bad. */
-function slackChannelFromBody(body: Record<string, unknown>): string | null {
-  for (const [label, value] of Object.entries(body)) {
-    if (!/slack.*(channel|chan).*id|^channel[_ ]?id$/i.test(label)) continue;
-    // The returning-client "existing Slack channel" answer is read separately
-    // (readReturningAnswers); this is only the channel the zap itself made.
-    if (/existing|current|previous|returning/i.test(label)) continue;
-    if (typeof value !== 'string') continue;
-    const v = value.trim();
-    if (/^[A-Z0-9]{6,}$/i.test(v)) return v;
   }
   return null;
 }
@@ -109,8 +92,8 @@ webhooksRouter.post('/webhook/intake', async (req, res) => {
     //   3. neither - slack.create_channel finds or creates one itself.
     // Same idea for Drive: a returning client's existing folder is reused by
     // drive.create_folders instead of cloning the template into a new one.
-    const returning = readReturningAnswers(mapDeterministic(body, 'intake').profile);
-    const zapChannel = slackChannelFromBody(body);
+    const zapChannel = zapChannelFrom(body);
+    const returning = readReturningAnswers(mapDeterministic(body, 'intake').profile, zapChannel);
     const ch = returning.slackChannelId ?? zapChannel;
     // If the zap was not updated to skip channel creation for returning clients,
     // it made a second channel anyway. Remember it so the roll-up can say so.
