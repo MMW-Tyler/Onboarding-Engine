@@ -5,6 +5,7 @@ import { config } from '../../config.js';
 import { profileOf, siblingOutput, simId, simulated, slugifyChannel, chunkText } from './util.js';
 import { SCHEMAS } from '../../profile/canonical.js';
 import { readReturningAnswers, findPriorRun, zapChannelFrom, type RunSummary } from '../../lib/returning.js';
+import { AI_BUILDERS, CUSTOM_CODE } from '../../lib/sitebuild.js';
 import { lifecycleSummary } from './hubspot.js';
 
 /**
@@ -199,6 +200,7 @@ const INTERNAL_PROFILE_KEYS = new Set([
   'mailgun_sending_dns', 'mailgun_receiving_dns',
   'detected_platform', 'detected_wp_builder', 'detected_wp_theme',
   'detected_themes', 'detected_plugins', 'detected_integrations', 'detected_fonts',
+  'detected_hosting', 'detected_framework', 'detected_ai_built', 'detected_ai_signs', 'detected_forms', 'detected_dead_widgets',
   'warmup_inbox', 'wave2_canvas_id',
   'whizhq_client_id', 'whizhq_portal_url', 'whizhq_crawl_id', 'whizhq_crawl_restarted_at_poll',
 ]);
@@ -565,6 +567,41 @@ function capList(items: unknown, max: number): string {
 }
 
 /**
+ * The homepage's forms: what each is for, where it submits, whether it sits in
+ * a pop-up, and widgets that look like forms but cannot submit. Empty for runs
+ * from before the crawl read forms (no detected_forms key), so an old roll-up
+ * claims nothing.
+ *
+ * Leads from a form that posts to the host (Netlify Forms), a form service, a
+ * mailto link or a page script go to whoever set that up, not to MMW or GHL,
+ * so the team gets an action to find out where they land before launch.
+ */
+export function formLines(profile: Record<string, any>): string[] {
+  if (!Array.isArray(profile.detected_forms)) return [];
+  const forms = profile.detected_forms as { purpose: string; label: string | null; handler: string; inPopup?: boolean; embedded?: boolean }[];
+  const widgets = Array.isArray(profile.detected_dead_widgets) ? (profile.detected_dead_widgets as string[]) : [];
+  const lines: string[] = [];
+  if (!forms.length) {
+    lines.push(`     • Forms: none found on the home page${widgets.length ? '' : ' (check the contact page by hand)'}`);
+  } else {
+    const desc = forms.slice(0, 5).map((f) => {
+      const where = [f.inPopup ? 'pop-up' : '', f.embedded ? 'embedded' : ''].filter(Boolean).join(', ');
+      return `${f.purpose}${where ? ` (${where})` : ''} via ${f.handler}`;
+    });
+    lines.push(`     • Forms on the home page: ${desc.join('; ')}${forms.length > 5 ? ` (+${forms.length - 5} more)` : ''}`);
+  }
+  for (const w of widgets.slice(0, 2)) lines.push(`     • ⚠️ Not a working form: ${w}`);
+  const offPlatform = [...new Set(forms.map((f) => f.handler).filter((h) => /^(Netlify Forms|Formspree|form service|mailto|page script|posts to)/.test(h)))];
+  if (offPlatform.length) {
+    const netlify = offPlatform.includes('Netlify Forms') ? ' (Netlify Forms emails whoever owns the Netlify account)' : '';
+    lines.push(
+      `        ↳ *Action:* find out who receives these form submissions today${netlify}, so no leads are lost when forms move to GHL.`,
+    );
+  }
+  return lines;
+}
+
+/**
  * Build the "Website" block: a platform/builder headline (with MMW's
  * take-in-house vs refer-out call) plus the tech fingerprint the crawl pulled
  * from the homepage (theme(s), plugins & tools, integrations, fonts).
@@ -573,9 +610,19 @@ function websiteSection(profile: Record<string, any>): string {
   const platform = (profile.detected_platform as string | undefined) || 'unknown';
   const builder = profile.detected_wp_builder as string | undefined;
 
+  const hosting = profile.detected_hosting as string | undefined;
+  const framework = profile.detected_framework as string | undefined;
+  const aiBuilt = profile.detected_ai_built as 'likely' | 'possible' | undefined;
+  const hostedOn = hosting ? ` (hosted on ${hosting}${framework ? `, ${framework}` : ''})` : framework ? ` (${framework})` : '';
+
   let head: string;
   if (platform === 'unknown') {
     head = `⚠️  *Website:* platform unknown — confirm manually`;
+  } else if (platform === CUSTOM_CODE) {
+    const ai = aiBuilt === 'likely' ? ', likely AI-generated' : aiBuilt === 'possible' ? ', possibly AI-generated' : '';
+    head = `⚠️  *Website:* custom code, no CMS${ai}${hostedOn}. Nothing to log into or take over, so plan it as a rebuild.`;
+  } else if (AI_BUILDERS.has(platform)) {
+    head = `⚠️  *Website:* built with ${platform}, an AI site builder${hostedOn}. Plan it as a rebuild.`;
   } else if (platform === 'WordPress') {
     const ready = profile.mmw_take_in_house === true;
     head = `${ready ? '✅' : '⚠️'}  *Website:* WordPress${builder ? ` / ${builder}` : ''} ${ready ? '— Elementor, take in-house' : '— not Elementor, review'}`;
@@ -592,6 +639,13 @@ function websiteSection(profile: Record<string, any>): string {
   }
 
   const detail: string[] = [];
+  const signs = Array.isArray(profile.detected_ai_signs) ? (profile.detected_ai_signs as string[]) : [];
+  if (signs.length) {
+    detail.push(`     • Why it looks AI-generated:`);
+    for (const s of signs.slice(0, 5)) detail.push(`          ◦ ${s}`);
+  }
+  if (hosting && platform !== CUSTOM_CODE && !AI_BUILDERS.has(platform)) detail.push(`     • Hosting: ${hosting}`);
+  detail.push(...formLines(profile));
   const themes = capList(profile.detected_themes, 3);
   if (themes) detail.push(`     • Theme: ${themes}`);
   const toolsLine = capList(tools, 12);

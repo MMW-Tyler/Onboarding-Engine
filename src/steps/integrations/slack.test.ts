@@ -137,6 +137,54 @@ describe('buildWave1Content - the client dashboard line', () => {
   });
 });
 
+describe('buildWave1Content - website block for custom and AI-made sites', () => {
+  const rows = () => new Map<string, any>([['slack.create_channel', { status: 'succeeded' }]]);
+  const run = (profile: Record<string, any>) => ({ id: 'run-w', client_name: 'Promessa Health', slack_channel_id: 'C1', client_profile_json: profile });
+
+  it('says custom code, likely AI-generated, with the signs, hosting and forms', () => {
+    const c = buildWave1Content(run({
+      detected_platform: 'Custom code (no CMS)',
+      detected_hosting: 'Netlify',
+      detected_ai_built: 'likely',
+      detected_ai_signs: ['All CSS and JavaScript is pasted into the page itself', 'Code blocks named like patches'],
+      detected_forms: [
+        { purpose: 'Email sign-up', label: 'vip-list', handler: 'Netlify Forms', inPopup: false, embedded: false },
+        { purpose: 'Contact', label: 'Contact Us form', handler: 'Netlify Forms', inPopup: true, embedded: false },
+      ],
+      detected_dead_widgets: ['5 input fields outside any form, button disabled: "available after Wix integration"'],
+    }), rows(), true);
+    const text = c.platformLine;
+    expect(text).toContain('custom code, no CMS, likely AI-generated (hosted on Netlify)');
+    expect(text).toContain('Why it looks AI-generated');
+    expect(text).toContain('◦ Code blocks named like patches');
+    expect(text).toContain('Email sign-up via Netlify Forms; Contact (pop-up) via Netlify Forms');
+    expect(text).toContain('Not a working form: 5 input fields');
+    expect(text).toContain('find out who receives these form submissions today (Netlify Forms emails whoever owns the Netlify account)');
+    expect(text).not.toContain('unknown');
+  });
+
+  it('names an AI site builder', () => {
+    const c = buildWave1Content(run({ detected_platform: 'Lovable', detected_hosting: 'Lovable', detected_forms: [] }), rows(), true);
+    expect(c.platformLine).toContain('built with Lovable, an AI site builder');
+    expect(c.platformLine).toContain('Forms: none found on the home page');
+  });
+
+  it('leaves a run from before form detection unchanged', () => {
+    const c = buildWave1Content(run({ detected_platform: 'unknown' }), rows(), true);
+    expect(c.platformLine).toBe('⚠️  *Website:* platform unknown — confirm manually');
+  });
+
+  it('adds no form action for forms that already go to GHL or a WordPress plugin', () => {
+    const c = buildWave1Content(run({
+      detected_platform: 'WordPress', detected_wp_builder: 'Elementor', mmw_take_in_house: true, detected_hosting: 'Kinsta',
+      detected_forms: [{ purpose: 'Contact', label: null, handler: 'GoHighLevel', inPopup: false, embedded: true }],
+    }), rows(), true);
+    expect(c.platformLine).toContain('• Hosting: Kinsta');
+    expect(c.platformLine).toContain('Contact (embedded) via GoHighLevel');
+    expect(c.platformLine).not.toContain('Action');
+  });
+});
+
 describe('buildWave1Content - returning clients', () => {
   const OLD_CHANNEL = 'C0A74B923P0';
   const OLD_FOLDER = '1BXEVtSSsbqJFf4SIRAGjR25OP8yKzRz2';

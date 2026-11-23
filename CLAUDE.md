@@ -190,6 +190,41 @@ Still outstanding, both human jobs in ClickUp:
   need an edit in Zapier (Tyler's login).
 - **The plan is free, not starter**, whatever `render.yaml` says. It sleeps.
 
+## Zap channel id is not an "existing channel" (2026-11-23)
+
+- **What went wrong:** Judi Woolger (Nov 18) and Promessa Health (Nov 23) were
+  brand-new clients, but their roll-ups said "Possible returning client:
+  Reused the existing Slack channel (this one)". The zap's own
+  `slack_channel_id` field matched no intake rule, so it went to the AI field
+  mapper, which filed it as `existing_slack_channel_link`.
+- **Now:** `mapDeterministic` skips that field outright (the webhook reads it
+  from the raw payload with `zapChannelFrom`), the AI mapper may never fill
+  `existing_client` / `existing_slack_channel_link` /
+  `existing_drive_folder_link` (`NOT_FOR_AI`), and `readReturningAnswers`
+  ignores an "existing" channel equal to the zap's channel, which also fixes
+  re-renders of runs already stored that way.
+
+## Custom-coded and AI-generated client sites (2026-11-23)
+
+- Prospects now arrive with sites they made with Claude, ChatGPT, Lovable,
+  Bolt or v0. No CMS signature matched, so `crawl.detect_platform` said
+  "unknown". `src/lib/sitebuild.ts` now reads, for every site: hosting (from
+  headers and the address), the app framework, every form on the home page
+  (purpose, where it submits, whether it is in a pop-up, iframe embeds from
+  GHL / Jotform / ...), and widgets with input fields outside any form.
+- No signature and no generator tag now records platform
+  **`Custom code (no CMS)`** with `ai_built` = `likely` (3+ signs, or the code
+  says so) or `possible` (1-2 signs), and the signs as plain sentences. AI site
+  builders (Lovable, Bolt, v0, Replit, Base44, Durable) are platform
+  signatures of their own. "Likely AI-generated" is a judgment: the roll-up
+  always lists the signs.
+- The roll-up's Website block shows hosting, the signs, the forms, dead
+  widgets, and an action to find out who receives submissions when forms post
+  to Netlify Forms, a form service, mailto or a page script.
+- ClickUp's Website CMS field maps custom code to `Other`. WhizHQ's Onboarding
+  Manager treats any platform except "unknown" as proof for 1.4, so a custom
+  site closes it.
+
 ## HubSpot lifecycle stage = Customer (2026-11-19)
 
 - `hubspot.upsert` now sets `lifecyclestage=customer` on the company and on
