@@ -3,7 +3,7 @@ import { db } from '../supabase.js';
 import { config } from '../config.js';
 import { namecheapUrl, unwrapRelayXml } from './namecheap.js';
 import { parseEmailType, parseForwarders } from '../steps/integrations/dns.js';
-import { readTracking, trackingDiff, mxStatus, type MailgunDnsRecord, type TrackingState } from '../steps/integrations/mailgun.js';
+import { readTracking, trackingDiff, mxStatus, dkimStatus, type MailgunDnsRecord, type TrackingState } from '../steps/integrations/mailgun.js';
 
 /**
  * Read-only audit of every client sending domain (2026-11-11): are the MX
@@ -27,7 +27,7 @@ export interface DomainAudit {
   mg_mx_dns: string[];
   mg_mx_present: boolean;
   namecheap: { email_type?: string; mg_mx_rows?: number; forwarders?: string[]; error?: string };
-  mailgun: { state?: string; mx_valid?: boolean; tracking?: TrackingState; off_standard?: string[]; error?: string };
+  mailgun: { state?: string; mx_valid?: boolean; dkim_valid?: boolean; tracking?: TrackingState; off_standard?: string[]; error?: string };
   /** What a backfill would do, or why it would not. */
   verdict: 'clean' | 'needs_backfill' | 'skip_has_forwarders' | 'skip_other_mail_settings' | 'check_by_hand';
   notes: string[];
@@ -102,6 +102,8 @@ async function auditOne(base: Pick<DomainAudit, 'domain' | 'source' | 'client' |
     const trackingBody = await mailgunGet(`/v3/domains/${sending}/tracking`);
     mailgun.state = domainBody?.domain?.state;
     mailgun.mx_valid = mxStatus(sending, (domainBody?.receiving_dns_records ?? []) as MailgunDnsRecord[]).valid;
+    // Informational: the verdict is about the MX and tracking backfill. A false here means the signing DKIM keys are not in DNS.
+    mailgun.dkim_valid = dkimStatus(sending, (domainBody?.sending_dns_records ?? []) as MailgunDnsRecord[]).valid;
     mailgun.tracking = readTracking(trackingBody, domainBody);
     mailgun.off_standard = trackingDiff(mailgun.tracking).map((k) => `${k}=${mailgun.tracking![k]}`);
   } catch (e) {

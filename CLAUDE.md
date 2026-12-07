@@ -657,6 +657,34 @@ with the URL sees that client's portal.
   skip anything it marks `skip_*`, and get Tyler's OK: these are live DNS and
   Mailgun writes.
 
+## DKIM on mg.<domain>: the keys Mailgun actually signs with (2026-12-07)
+
+- **What happened:** a client's `mg.` domain had been created by hand in
+  Mailgun's UI with automatic sender security on. Mailgun signs those with two
+  keys it hosts and rotates, published as CNAMEs
+  (`pdk1._domainkey.mg.<domain>` and `pdk2._domainkey.mg.<domain>` pointing to
+  `*.mgsend.org`). Mailgun still lists a TXT key for such a domain, marked
+  inactive, and never signs with it. Only the TXT key was in DNS, so every
+  message failed DKIM while the domain still showed as `active`.
+- **The rule (here and in Whizbot's deliverability desk):** the signing set is
+  the `_domainkey` CNAMEs if Mailgun lists any, otherwise the TXT key(s). Both
+  CNAMEs are required. Among TXT keys only the active ones count when any is
+  active (a retired key may stay listed); when none is, all count, because a
+  brand-new domain's TXT key is `is_active: false` until it verifies.
+- **Writing:** `dns.mailgun_records` already writes every record Mailgun
+  lists, CNAMEs included, so an adopted automatic sender security domain gets
+  both pdk CNAMEs. The engine still creates domains without automatic sender
+  security (`POST /v3/domains` with just the name), so its own domains have the
+  TXT key. Turning automatic sender security on for new domains is a product
+  decision that has not been made.
+- **Checking:** `mailgun.verify` reads `sending_dns_records` (verify answer,
+  else one GET) and returns `dkim_valid` (plus `dkim_warning`), using
+  `signingDkim` / `dkimStatus` in `mailgun.ts`. A verified domain whose
+  signing keys Mailgun does not see as valid gets a warning on the roll-up's
+  DNS line; nothing is said while it is still propagating. The email-stack
+  audit reports `mailgun.dkim_valid` for information; it does not change the
+  verdict.
+
 ## Why platform detection kept coming back "unknown" (2026-08-12)
 
 - **The main bug: `crawl.detect_platform` read `ctx.run.domain` first.** It and

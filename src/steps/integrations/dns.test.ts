@@ -195,6 +195,21 @@ describe('dns.mailgun_records - writes DMARC with the Mailgun records', () => {
     expect(out).toMatchObject({ added: 6, kept: 2, total: 8, dmarc: { action: 'added', host: '_dmarc.dermagnifypx.com', policy: 'none' } });
   });
 
+  it('writes both automatic sender security DKIM CNAMEs when Mailgun lists them', async () => {
+    const ctx = ctxFor();
+    (ctx.run.client_profile_json as any).mailgun_sending_dns = [
+      { record_type: 'TXT', name: `mg.${DOMAIN}`, value: 'v=spf1 include:mailgun.org ~all' },
+      { record_type: 'TXT', name: `smtp._domainkey.mg.${DOMAIN}`, value: 'k=rsa; p=MIGfMA0GCSqGSIb3', is_active: false },
+      { record_type: 'CNAME', name: `pdk1._domainkey.mg.${DOMAIN}`, value: 'pdk1._domainkey.abc.dkim3.us.mgsend.org' },
+      { record_type: 'CNAME', name: `pdk2._domainkey.mg.${DOMAIN}`, value: 'pdk2._domainkey.abc.dkim3.us.mgsend.org' },
+      { record_type: 'CNAME', name: `email.mg.${DOMAIN}`, value: 'mailgun.org' },
+    ];
+    await step('dns.mailgun_records').runReal(ctx);
+    const records = written(setHostsCall());
+    expect(records).toContainEqual({ Host: 'pdk1._domainkey.mg', Type: 'CNAME', Address: 'pdk1._domainkey.abc.dkim3.us.mgsend.org' });
+    expect(records).toContainEqual({ Host: 'pdk2._domainkey.mg', Type: 'CNAME', Address: 'pdk2._domainkey.abc.dkim3.us.mgsend.org' });
+  });
+
   it('leaves an existing DMARC record exactly as it is on a re-run', async () => {
     nc.getHostsXml = hostsXml([
       { Name: 'mg', Type: 'TXT', Address: 'v=spf1 include:mailgun.org ~all' },

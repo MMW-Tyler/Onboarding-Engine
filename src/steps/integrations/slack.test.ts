@@ -314,6 +314,43 @@ describe('buildWave1Content - MX records and tracking on the stack lines', () =>
     expect(line).toBe('✅  DNS (Mailgun records) + DMARC `p=none` + MX (MX not confirmed by Mailgun yet)');
   });
 
+  it('warns when Mailgun verified the domain but its signing DKIM keys are not in DNS', () => {
+    const line = dnsLine({
+      'dns.mailgun_records': dns({ action: 'switched_to_mx' }),
+      'mailgun.verify': { status: 'succeeded', output_json: { verified: true, mx_valid: true, dkim_valid: false, dkim_warning: 'Mailgun does not see valid DKIM records on mg.a.com: CNAME pdk2._domainkey.mg.a.com (unknown).' } },
+    });
+    expect(line).toBe('✅  DNS (Mailgun records) + DMARC `p=none` + MX ⚠️ Mailgun does not see valid DKIM records on mg.a.com: CNAME pdk2._domainkey.mg.a.com (unknown).');
+  });
+
+  it('carries both warnings when MX and DKIM are both missing on a verified domain', () => {
+    const line = dnsLine({
+      'dns.mailgun_records': dns({ action: 'switched_to_mx' }),
+      'mailgun.verify': { status: 'succeeded', output_json: { verified: true, mx_valid: false, mx_warning: 'MX problem.', dkim_valid: false, dkim_warning: 'DKIM problem.' } },
+    });
+    expect(line).toBe('✅  DNS (Mailgun records) + DMARC `p=none` + MX ⚠️ MX problem. ⚠️ DKIM problem.');
+  });
+
+  it('says nothing about DKIM when mailgun.verify did not succeed', () => {
+    const line = dnsLine({
+      'dns.mailgun_records': dns({ action: 'switched_to_mx' }),
+      'mailgun.verify': { status: 'flagged', output_json: { verified: true, dkim_valid: false, dkim_warning: 'x' } },
+    });
+    expect(line).not.toContain('⚠️');
+  });
+
+  it('says nothing about DKIM while the domain is unverified, or on runs from before the check', () => {
+    const unverified = dnsLine({
+      'dns.mailgun_records': dns({ action: 'switched_to_mx' }),
+      'mailgun.verify': { status: 'succeeded', output_json: { verified: false, mx_valid: false, dkim_valid: false, dkim_warning: 'x' } },
+    });
+    expect(unverified).not.toContain('DKIM');
+    const older = dnsLine({
+      'dns.mailgun_records': dns({ action: 'switched_to_mx' }),
+      'mailgun.verify': { status: 'succeeded', output_json: { verified: true, mx_valid: true } },
+    });
+    expect(older).toBe('✅  DNS (Mailgun records) + DMARC `p=none` + MX');
+  });
+
   it('shows the tracking line only for runs that have the step', () => {
     expect(lines({}).some((l) => l.includes('Mailgun tracking settings'))).toBe(false);
     const withStep = lines({ 'mailgun.tracking': { status: 'succeeded', output_json: {} } });

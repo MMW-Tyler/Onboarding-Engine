@@ -805,6 +805,17 @@ function mxNote(mx: unknown, verify: Record<string, any> | null): string {
 }
 
 /**
+ * Suffix for the same line about the DKIM keys Mailgun signs with
+ * (2026-12-07). Said only once Mailgun has verified the domain: before that the
+ * keys are still propagating, and the verification line says so. Empty for runs
+ * from before mailgun.verify checked DKIM.
+ */
+function dkimNote(verify: Record<string, any> | null): string {
+  if (!verify || !verify.verified || verify.dkim_valid !== false) return '';
+  return ` ⚠️ ${verify.dkim_warning ?? 'Mailgun does not see valid DKIM records on the sending domain'}`;
+}
+
+/**
  * Build the roll-up content. `asLinks` controls link rendering: true uses Slack's
  * <url|label> syntax for an API-posted message; false emits raw URLs for a
  * copy-paste message (typed Slack text auto-links raw URLs but does NOT render
@@ -933,7 +944,7 @@ export function buildWave1Content(
     let line = `${rollupEmoji(s)}  ${label}`;
     if (k === 'namecheap.purchase_domain' && s === 'succeeded' && out(k).domain) line += `: \`${out(k).domain}\``;
     if (k === 'mailgun.verify' && s === 'succeeded') line += `: ${out(k).verified ? 'verified' : `${out(k).state ?? 'pending'} (propagating)`}`;
-    if (k === 'dns.mailgun_records' && done(s)) line += dmarcNote(out(k).dmarc) + mxNote(out(k).mx, stat('mailgun.verify') === 'succeeded' ? out('mailgun.verify') : null);
+    if (k === 'dns.mailgun_records' && done(s)) line += dmarcNote(out(k).dmarc) + mxNote(out(k).mx, stat('mailgun.verify') === 'succeeded' ? out('mailgun.verify') : null) + dkimNote(stat('mailgun.verify') === 'succeeded' ? out('mailgun.verify') : null);
     if (k === 'mailgun.tracking' && s === 'succeeded') line += ': click off, opens on, unsubscribe off, http';
     if ((s === 'flagged' || s === 'failed') && err(k)) line += ` — ${err(k)}`;
     stackLines.push(line);

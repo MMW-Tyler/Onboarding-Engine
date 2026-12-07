@@ -80,6 +80,7 @@ export interface MailgunDnsRecord {
   value: string;
   priority?: string;     // present on MX records
   valid?: string;
+  is_active?: boolean;   // false on a new domain's TXT key until it is verified, and on the unused TXT key of an automatic sender security domain
 }
 
 async function addDomainDry(ctx: StepContext): Promise<Record<string, unknown>> {
@@ -142,16 +143,31 @@ async function verifyDomainReal(ctx: StepContext): Promise<Record<string, unknow
   // "active" only means SPF and DKIM resolved. It says nothing about the MX
   // records on mg.<domain>, and without those strict receivers reject the mail
   // (2026-11-11). So read the receiving records too and say when they are not
-  // valid. The verify response carries them; fall back to a GET if it does not.
+  // valid. It also does not say the DKIM keys Mailgun signs with are in DNS: a
+  // domain on automatic sender security signs with two CNAME keys, and one
+  // with only the TXT key in DNS was found failing DKIM (2026-12-07). The
+  // verify response carries both lists; fall back to a GET if it does not.
   let receiving = res.body?.receiving_dns_records as MailgunDnsRecord[] | undefined;
-  if (!Array.isArray(receiving)) {
+  let sending = res.body?.sending_dns_records as MailgunDnsRecord[] | undefined;
+  if (!Array.isArray(receiving) || !Array.isArray(sending)) {
     const got = await callApi<any>(ctx, `${base}/v3/domains/${name}`, 'mailgun.domains.get', { method: 'GET', headers });
-    receiving = (got.body?.receiving_dns_records ?? []) as MailgunDnsRecord[];
+    if (!Array.isArray(receiving)) receiving = (got.body?.receiving_dns_records ?? []) as MailgunDnsRecord[];
+    if (!Array.isArray(sending)) sending = (got.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
   }
   const mx = mxStatus(name, receiving);
   if (!mx.valid) await ctx.logEvent({ level: 'warn', endpoint: 'mailgun.mx', response_body: mx });
+  const dkim = dkimStatus(name, sending);
+  if (!dkim.valid) await ctx.logEvent({ level: 'warn', endpoint: 'mailgun.dkim', response_body: dkim });
 
-  return { domain: name, state, verified: state === 'active', mx_valid: mx.valid, ...(mx.valid ? {} : { mx_warning: mx.warning }) };
+  return {
+    domain: name,
+    state,
+    verified: state === 'active',
+    mx_valid: mx.valid,
+    ...(mx.valid ? {} : { mx_warning: mx.warning }),
+    dkim_valid: dkim.valid,
+    ...(dkim.valid ? {} : { dkim_warning: dkim.warning }),
+  };
 }
 
 /**
@@ -169,6 +185,51 @@ export function mxStatus(sendingDomainName: string, receiving: MailgunDnsRecord[
     valid,
     records,
     warning: `Mailgun does not see valid MX records on ${sendingDomainName}${bad ? `: ${bad}` : ''}. Without them strict receivers (Paubox, Proofpoint) reject mail from this domain.`,
+  };
+}
+
+/**
+ * The DKIM records Mailgun signs with. A domain on Mailgun's automatic sender
+ * security signs with keys Mailgun hosts and rotates, published as two CNAMEs
+ * (pdk1/pdk2._domainkey.mg.<domain> -> *.mgsend.org). Mailgun still lists a TXT
+ * key for such a domain but marks it inactive and never signs with it. Both
+ * CNAMEs are required, since the rotation moves signing from one to the other.
+ * Every other domain signs with a TXT key. A brand-new domain's key is
+ * is_active false until the domain is verified, so when no TXT key is active
+ * they are all checked; when one is, only the active ones are (a key retired by
+ * a rotation may still be listed after it left DNS).
+ *
+ * The engine creates domains without automatic sender security, so its own
+ * domains have the TXT key. A domain someone made by hand in Mailgun's UI (which
+ * the engine adopts on a 409) may have the CNAMEs; dns.mailgun_records writes
+ * whatever Mailgun lists, so they are published either way.
+ */
+export function signingDkim(sending: MailgunDnsRecord[]): MailgunDnsRecord[] {
+  const dkim = (sending ?? []).filter((r) => /\._domainkey\./i.test(r.name ?? ''));
+  const cnames = dkim.filter((r) => (r.record_type ?? '').toUpperCase() === 'CNAME');
+  if (cnames.length) return cnames;
+  const active = dkim.filter((r) => r.is_active !== false);
+  return active.length ? active : dkim;
+}
+
+/**
+ * Are the DKIM records Mailgun signs with in place? Mailgun marks each record
+ * valid | unknown | invalid. Anything but "valid" on a signing record (or none
+ * listed at all) counts as not in place.
+ */
+export function dkimStatus(sendingDomainName: string, sending: MailgunDnsRecord[]): { valid: boolean; records: { name: string; type: string; valid: string }[]; warning?: string } {
+  const rows = signingDkim(sending);
+  const records = rows.map((r) => ({ name: r.name ?? '', type: (r.record_type ?? 'TXT').toUpperCase(), valid: r.valid ?? 'unknown' }));
+  const valid = records.length > 0 && records.every((r) => r.valid === 'valid');
+  if (valid) return { valid, records };
+  const bad = records.filter((r) => r.valid !== 'valid').map((r) => `${r.type} \`${r.name}\` (${r.valid})`).join(', ');
+  const cname = records.length > 1 && records.every((r) => r.type === 'CNAME');
+  return {
+    valid,
+    records,
+    warning: records.length
+      ? `Mailgun does not see valid DKIM records on ${sendingDomainName}: ${bad}.${cname ? ' Mailgun signs this domain with the keys behind both DKIM CNAMEs (automatic sender security) and rotates between them, so both have to be in DNS: mail signed with a key that is not there fails DKIM.' : ' Until then its mail fails DKIM.'}`
+      : `Mailgun lists no DKIM record for ${sendingDomainName}, so its mail is not signed.`,
   };
 }
 

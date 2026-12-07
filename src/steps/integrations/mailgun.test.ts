@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { StepContext } from '../../types.js';
-import { mailgunSteps, mxStatus, readTracking, trackingDiff, TRACKING_STANDARD } from './mailgun.js';
+import { mailgunSteps, mxStatus, dkimStatus, signingDkim, readTracking, trackingDiff, TRACKING_STANDARD } from './mailgun.js';
 
 // Mailgun is reached through callApi; record each call and answer from a fake domain.
 const mg = vi.hoisted(() => ({
@@ -8,8 +8,10 @@ const mg = vi.hoisted(() => ({
   tracking: { click: true as boolean | string, open: true, unsubscribe: true },
   webScheme: 'http',
   receiving: [] as { record_type: string; value: string; valid: string }[],
+  sending: [] as { record_type: string; name: string; value: string; valid: string; is_active?: boolean }[],
   state: 'active',
   ignoreWrites: false,
+  verifyBare: false,
 }));
 vi.mock('../../lib/http.js', () => ({
   callApi: async (_ctx: unknown, url: string, _label: string, opts: { method?: string; form?: Record<string, string> } = {}) => {
@@ -25,7 +27,9 @@ vi.mock('../../lib/http.js', () => ({
     if (path.endsWith('/tracking')) {
       body = { tracking: { click: { active: mg.tracking.click }, open: { active: mg.tracking.open }, unsubscribe: { active: mg.tracking.unsubscribe } } };
     } else if (path.endsWith('/verify') || /^\/v3\/domains\/[^/]+$/.test(path)) {
-      body = { domain: { state: mg.state, web_scheme: mg.webScheme }, receiving_dns_records: mg.receiving };
+      body = path.endsWith('/verify') && mg.verifyBare
+        ? { domain: { state: mg.state } }
+        : { domain: { state: mg.state, web_scheme: mg.webScheme }, receiving_dns_records: mg.receiving, sending_dns_records: mg.sending };
     }
     return { status: 200, ok: true, body, raw: JSON.stringify(body) };
   },
@@ -49,14 +53,28 @@ const MX_OK = [
   { record_type: 'MX', value: 'mxa.mailgun.org', valid: 'valid' },
   { record_type: 'MX', value: 'mxb.mailgun.org', valid: 'valid' },
 ];
+const SPF = { record_type: 'TXT', name: 'mg.dermagnifypx.com', value: 'v=spf1 include:mailgun.org ~all', valid: 'valid' };
+const TRACK = { record_type: 'CNAME', name: 'email.mg.dermagnifypx.com', value: 'mailgun.org', valid: 'valid' };
+/** A domain the engine made: one TXT key, which Mailgun signs with. */
+const TXT_KEY = { record_type: 'TXT', name: 'k1._domainkey.mg.dermagnifypx.com', value: 'k=rsa; p=MIGf', valid: 'valid', is_active: true };
+/** A domain on automatic sender security: an unused TXT key plus the two CNAME keys Mailgun rotates between. */
+const ASS = (pdk2Valid = 'valid') => [
+  SPF,
+  { record_type: 'TXT', name: 'smtp._domainkey.mg.dermagnifypx.com', value: 'k=rsa; p=MIGf', valid: 'unknown', is_active: false },
+  { record_type: 'CNAME', name: 'pdk1._domainkey.mg.dermagnifypx.com', value: 'pdk1._domainkey.abc.dkim3.us.mgsend.org', valid: 'valid', is_active: true },
+  { record_type: 'CNAME', name: 'pdk2._domainkey.mg.dermagnifypx.com', value: 'pdk2._domainkey.abc.dkim3.us.mgsend.org', valid: pdk2Valid, is_active: true },
+  TRACK,
+];
 
 beforeEach(() => {
   mg.calls.length = 0;
   mg.tracking = { click: true, open: true, unsubscribe: true };
   mg.webScheme = 'http';
   mg.receiving = MX_OK;
+  mg.sending = [SPF, TXT_KEY, TRACK];
   mg.state = 'active';
   mg.ignoreWrites = false;
+  mg.verifyBare = false;
 });
 
 describe('mailgun.tracking - the MMW tracking standard', () => {
@@ -119,7 +137,7 @@ describe('mailgun.tracking - the MMW tracking standard', () => {
 describe('mailgun.verify - "active" does not mean the MX records exist', () => {
   it('reports valid MX records', async () => {
     const out = await step('mailgun.verify').runReal(ctxFor());
-    expect(out).toEqual({ domain: 'mg.dermagnifypx.com', state: 'active', verified: true, mx_valid: true });
+    expect(out).toEqual({ domain: 'mg.dermagnifypx.com', state: 'active', verified: true, mx_valid: true, dkim_valid: true });
   });
 
   it('warns when the domain is active but an MX record is not valid', async () => {
@@ -135,5 +153,59 @@ describe('mailgun.verify - "active" does not mean the MX records exist', () => {
     expect(mxStatus('mg.a.com', MX_OK).valid).toBe(true);
     expect(mxStatus('mg.a.com', [MX_OK[0]!]).valid).toBe(false);
     expect(mxStatus('mg.a.com', []).valid).toBe(false);
+  });
+});
+
+describe('mailgun.verify - the DKIM keys Mailgun signs with are in DNS', () => {
+  it('warns when the TXT key is not valid yet', async () => {
+    mg.sending = [SPF, { ...TXT_KEY, valid: 'unknown' }, TRACK];
+    const ctx = ctxFor();
+    const out = await step('mailgun.verify').runReal(ctx);
+    expect(out).toMatchObject({ dkim_valid: false });
+    expect(out.dkim_warning).toContain('TXT `k1._domainkey.mg.dermagnifypx.com` (unknown)');
+    expect(ctx.events.some((e) => e.endpoint === 'mailgun.dkim' && e.level === 'warn')).toBe(true);
+  });
+
+  it('on automatic sender security, passes on both CNAMEs and ignores the unused TXT key', async () => {
+    mg.sending = ASS();
+    const out = await step('mailgun.verify').runReal(ctxFor());
+    expect(out).toMatchObject({ dkim_valid: true });
+  });
+
+  it('on automatic sender security, warns when one CNAME is missing', async () => {
+    mg.sending = ASS('unknown');
+    const ctx = ctxFor();
+    const out = await step('mailgun.verify').runReal(ctx);
+    expect(out).toMatchObject({ verified: true, dkim_valid: false });
+    expect(out.dkim_warning).toContain('CNAME `pdk2._domainkey.mg.dermagnifypx.com` (unknown)');
+    expect(out.dkim_warning).not.toContain('pdk1');
+    expect(out.dkim_warning).not.toContain('smtp._domainkey');
+    expect(out.dkim_warning).toContain('both have to be in DNS');
+  });
+
+  it('reads the sending records with a GET when the verify answer lacks them', async () => {
+    mg.sending = ASS('unknown');
+    mg.verifyBare = true;
+    const out = await step('mailgun.verify').runReal(ctxFor());
+    expect(mg.calls.some((c) => c.method === 'GET' && new URL(c.url).pathname === '/v3/domains/mg.dermagnifypx.com')).toBe(true);
+    expect(out).toMatchObject({ mx_valid: true, dkim_valid: false });
+  });
+
+  it('signingDkim picks the CNAMEs when there are any, else the TXT key', () => {
+    expect(signingDkim(ASS()).map((r) => r.name)).toEqual(['pdk1._domainkey.mg.dermagnifypx.com', 'pdk2._domainkey.mg.dermagnifypx.com']);
+    expect(signingDkim([SPF, TXT_KEY, TRACK]).map((r) => r.name)).toEqual(['k1._domainkey.mg.dermagnifypx.com']);
+    expect(signingDkim([SPF, TRACK])).toEqual([]);
+    // A brand-new domain: its one key is inactive until verified, and still counts.
+    expect(signingDkim([SPF, { ...TXT_KEY, is_active: false }]).map((r) => r.name)).toEqual(['k1._domainkey.mg.dermagnifypx.com']);
+    // A rotated key: the retired one is still listed, inactive, and does not count.
+    const old = { ...TXT_KEY, name: 'k0._domainkey.mg.dermagnifypx.com', is_active: false, valid: 'unknown' };
+    expect(signingDkim([SPF, old, TXT_KEY]).map((r) => r.name)).toEqual(['k1._domainkey.mg.dermagnifypx.com']);
+    expect(dkimStatus('mg.dermagnifypx.com', [SPF, old, TXT_KEY]).valid).toBe(true);
+  });
+
+  it('dkimStatus fails when Mailgun lists no DKIM record at all', () => {
+    const st = dkimStatus('mg.a.com', [SPF, TRACK]);
+    expect(st.valid).toBe(false);
+    expect(st.warning).toContain('no DKIM record');
   });
 });
