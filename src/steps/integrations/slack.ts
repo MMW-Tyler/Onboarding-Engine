@@ -891,10 +891,12 @@ export function buildWave1Content(
       assetLines.push('        ↳ *Action:* returning client, so not put in the New Client OnBoarding workflow (welcome emails and gift). Add them in ClinicWhiz if they should get it.');
     }
     if (ghlContact.email_opted_out === true) {
-      assetLines.push('        ↳ *Note:* this contact has opted out of email in ClinicWhiz, so the welcome emails will not reach them.');
+      assetLines.push('        ↳ *Note:* this contact has opted out of email in ClinicWhiz, so the welcome emails ' + (ghlContact.returning_client ? 'would' : 'will') + ' not reach them.');
     }
     if (ghlContact.created) {
-      assetLines.push('        ↳ *Action:* sales had no contact under this email. If there is an older one under another email, merge them in ClinicWhiz' + (ghlContact.returning_client ? '.' : ' before moving the deal to Closed WON, or the welcome emails and gift go out twice.'));
+      assetLines.push('        ↳ *Action:* sales had no contact under this email. If there is an older one under another email, merge them in ClinicWhiz' + (ghlContact.returning_client
+        ? '.'
+        : ' before moving the deal to Closed WON, keeping this new one as the Master record. Otherwise the welcome emails and gift can go out twice.'));
     }
   }
 

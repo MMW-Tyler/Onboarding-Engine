@@ -223,6 +223,7 @@ export interface WhizGhlContact {
 export interface WhizGhlCustomer {
   contact_id?: string | null;
   contact_url?: string | null;
+  /** WhizHQ added this contact, on this call or an earlier try. */
   created?: boolean;
   type_customer?: boolean;
   tagged?: boolean;

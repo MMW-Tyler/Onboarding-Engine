@@ -118,7 +118,10 @@ describe('the roll-up line', () => {
     const t = (o: object) => lines({ status: 'succeeded', output_json: { ...ALL, ...o } });
     expect(t({ enrolled: false, series_active: false, returning_client: true })).toMatch(/returning client, so not put in/);
     expect(t({ series_active: false, email_opted_out: true })).toMatch(/opted out of email/);
-    expect(t({ created: true })).toMatch(/merge them in ClinicWhiz before moving the deal/);
+    expect(t({ created: true })).toMatch(/merge them in ClinicWhiz before moving the deal to Closed WON, keeping this new one as the Master/);
+    const both = t({ created: true, returning_client: true, email_opted_out: true });
+    expect(both).toMatch(/merge them in ClinicWhiz\.$/m);
+    expect(both).toMatch(/would not reach them/);
     for (const o of [{ returning_client: true }, { email_opted_out: true }, { created: true }]) expect(t(o)).not.toContain('0.8');
   });
   it('asks for what was not', () => {
