@@ -361,12 +361,18 @@ with the URL sees that client's portal.
    - Added as a new contact when missing. The office manager is only marked
      Customer if already there, and never enrolled (each person in the workflow
      orders another gift), unless the intake has no doctor email.
+   - A returning client (`existing_client` is yes) is marked and tagged but sent
+     with `enroll: false`: no welcome emails or gift. The roll-up says so.
    - Depends only on the intake, not on `whizhq.create_client`.
-   - A part that does not work is retried, then the step SUCCEEDS with `problems`
+   - A part that does not work for the main contact is retried (the office
+     manager's is only reported), then the step SUCCEEDS with `problems`
      and the roll-up asks for it by hand. WhizHQ's Onboarding Manager reads the
      output fields (`type_customer`, `tagged`, `enrolled`, `series_active`) to
      close 0.8's subtasks, so do not rename them.
    - Repeats are harmless only while "Allow re-entry" stays off on the workflow.
+     It works per contact, and people are matched by email only. So when a
+     contact was `created`, the roll-up asks sales to merge an older one.
+   - Its timeout is 120s, not 30s. WhizHQ lets a retry join the pass still running.
    - Dry mode calls the same route with `dryRun: true`, which only reads.
 
 ### Things that will bite you if you change this

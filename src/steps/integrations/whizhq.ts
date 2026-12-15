@@ -2,6 +2,7 @@ import type { Step, StepContext } from '../../types.js';
 import { db } from '../../supabase.js';
 import { config } from '../../config.js';
 import { profileOf, siblingOutput, simId, simulated } from './util.js';
+import { readReturningAnswers } from '../../lib/returning.js';
 import { clientSiteHost } from './crawl.js';
 import { packageKeyOf } from '../../lib/packages.js';
 import { slackPost } from './slack.js';
@@ -598,6 +599,14 @@ async function clickupFolderDry(ctx: StepContext): Promise<Record<string, unknow
 // --- whizhq.ghl_customer (onboarding step 0.8) -----------------------------
 
 const GHL_CUSTOMER_PATH = '/api/automation/clients/ghl-customer';
+/** WhizHQ makes up to a dozen ClinicWhiz calls in this one, each with retries. */
+const GHL_CUSTOMER_TIMEOUT_MS = 120_000;
+
+/**
+ * An existing client moving up a program is not welcomed as a new one (six
+ * emails and a gift). They are marked Customer, and sales decides on the series.
+ */
+const joinsSeries = (ctx: StepContext) => !readReturningAnswers(profileOf(ctx.run)).saidExisting;
 
 /**
  * Mark the client a Customer in MMW's OWN ClinicWhiz (GHL) sub-account, where
@@ -610,7 +619,8 @@ const GHL_CUSTOMER_PATH = '/api/automation/clients/ghl-customer';
  * ghl.provision_subaccount, which makes the CLIENT's sub-account.
  *
  * Safe to repeat: WhizHQ only writes what is missing, and the workflow does not
- * allow re-entry. A part that did not work is retried, then reported in the
+ * allow re-entry. If this call times out, WhizHQ is still working and the retry
+ * joins that same pass. A part that did not work is retried, then reported in the
  * roll-up; the step still succeeds, so WhizHQ's Onboarding Manager can close
  * the parts that did work (it reads each field, not the status).
  */
@@ -618,11 +628,13 @@ async function ghlCustomerReal(ctx: StepContext): Promise<Record<string, unknown
   const contacts = ghlContactsFrom(profileOf(ctx.run), (ctx.run.client_name as string | undefined) ?? '');
   if (!contacts.length) return { skipped: true, reason: 'no_email', problems: ['the intake has no doctor or office manager email'] };
 
+  const enroll = joinsSeries(ctx);
   let res: WhizGhlCustomer;
   try {
     res = await whizCall<WhizGhlCustomer>(ctx, GHL_CUSTOMER_PATH, 'whizhq.clients.ghl_customer', {
       method: 'POST',
-      json: { contacts, runId: String(ctx.run.id) },
+      json: { contacts, enroll, runId: String(ctx.run.id) },
+      timeoutMs: GHL_CUSTOMER_TIMEOUT_MS,
     });
   } catch (err) {
     const f = classifyWhizError(err);
@@ -638,7 +650,7 @@ async function ghlCustomerReal(ctx: StepContext): Promise<Record<string, unknown
   const problems = res.problems ?? [];
   if (problems.length) {
     await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.ghl_customer', parsed_error: problems.join('; ') });
-    if (!ghlCustomerDone(res) && ctx.attempt < ctx.step.max_attempts) {
+    if (!ghlCustomerDone(res, enroll) && ctx.attempt < ctx.step.max_attempts) {
       throw new Error(`whizhq.ghl_customer: ${problems.join('; ')}`);
     }
   }
@@ -650,6 +662,8 @@ async function ghlCustomerReal(ctx: StepContext): Promise<Record<string, unknown
     tagged: res.tagged === true,
     enrolled: res.enrolled === true,
     series_active: res.series_active === true,
+    email_opted_out: res.email_opted_out ?? null,
+    returning_client: !enroll,
     others_marked: res.others_marked ?? 0,
     problems,
   };
@@ -662,7 +676,8 @@ async function ghlCustomerDry(ctx: StepContext): Promise<Record<string, unknown>
   try {
     const found = await whizCall<WhizGhlCustomer>(ctx, GHL_CUSTOMER_PATH, 'whizhq.clients.ghl_customer', {
       method: 'POST',
-      json: { contacts, runId: String(ctx.run.id), dryRun: true },
+      json: { contacts, enroll: joinsSeries(ctx), runId: String(ctx.run.id), dryRun: true },
+      timeoutMs: GHL_CUSTOMER_TIMEOUT_MS,
     });
     return simulated({ probe: 'ok', found });
   } catch (err) {

@@ -198,7 +198,7 @@ export async function processJob(job: JobRow): Promise<void> {
  * a human should check before pressing retry. Every other reversible write was
  * read and confirmed to find-before-create or overwrite in place (Slack channel,
  * HubSpot upsert, the onboarding list copy, Mailgun add/verify, both DNS writes,
- * warmup, the WhizHQ crawl) or is a Slack post, where a rare duplicate message
+ * warmup, the WhizHQ crawl, the ClinicWhiz contact) or is a Slack post, where a rare duplicate message
  * beats a form or roll-up that never arrives.
  */
 const NOT_SAFE_TO_REPEAT: Record<string, string> = {

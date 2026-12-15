@@ -103,14 +103,15 @@ export function whizhqConfigured(): boolean {
 
 /**
  * One WhizHQ automation call, logged to step_events like every other external
- * call in the engine. 30s timeout: nothing on this API is long-lived (the crawl
- * returns as soon as it is queued and is polled separately).
+ * call in the engine. 30s timeout: almost nothing on this API is long-lived (the
+ * crawl returns as soon as it is queued and is polled separately). The exception
+ * is ghl-customer, which waits on several ClinicWhiz calls and passes its own.
  */
 export async function whizCall<T = any>(
   ctx: StepContext,
   path: string,
   label: string,
-  opts: { method?: string; json?: unknown; okStatuses?: number[] } = {},
+  opts: { method?: string; json?: unknown; okStatuses?: number[]; timeoutMs?: number } = {},
 ): Promise<T> {
   const base = config.whizhq.baseUrl();
   if (!base) throw new Error('whizhq: WHIZHQ_BASE_URL is not set');
@@ -119,7 +120,7 @@ export async function whizCall<T = any>(
     headers: { 'x-automation-key': config.whizhq.automationKey() },
     json: opts.json,
     okStatuses: opts.okStatuses,
-    timeoutMs: 30_000,
+    timeoutMs: opts.timeoutMs ?? 30_000,
   });
   return res.body;
 }
@@ -227,6 +228,8 @@ export interface WhizGhlCustomer {
   tagged?: boolean;
   enrolled?: boolean;
   series_active?: boolean;
+  /** null when ClinicWhiz could not be read. */
+  email_opted_out?: boolean | null;
   others_marked?: number;
   problems?: string[];
 }
@@ -249,9 +252,13 @@ export function ghlContactsFrom(p: Record<string, string>, clientName: string): 
   return out;
 }
 
-/** All the writes landed. An email opt-out is not a failure: a retry can't fix it. */
-export function ghlCustomerDone(r: WhizGhlCustomer): boolean {
-  return r.type_customer === true && r.tagged === true && r.enrolled === true;
+/**
+ * Everything that was asked for landed. An email opt-out is not a failure: a
+ * retry can't fix it. Not knowing whether they opted out is: a retry can tell.
+ */
+export function ghlCustomerDone(r: WhizGhlCustomer, enroll: boolean): boolean {
+  const inSeries = r.enrolled === true && (r.series_active === true || r.email_opted_out === true);
+  return r.type_customer === true && r.tagged === true && (!enroll || inSeries);
 }
 
 /** The roll-up's words for the main contact ("" when there is nothing to say). */

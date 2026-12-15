@@ -880,12 +880,22 @@ export function buildWave1Content(
   const ghlContact = out('whizhq.ghl_customer');
   const ghlFailed = ['flagged', 'failed'].includes(stat('whizhq.ghl_customer') ?? '');
   const ghlProblems = (ghlContact.problems as string[] | undefined) ?? (ghlFailed ? [err('whizhq.ghl_customer') || 'the step failed'] : []);
+  const ghlWhy = ghlProblems.map((p) => p.replace(/^whizhq\.ghl_customer:\s*/, '').replace(/\s*Safe to retry\.?$/, '').replace(/[.\s]+$/, '')).join('; ');
   const ghlDone = ghlCustomerSummary(ghlContact);
   if (ghlDone || ghlProblems.length) {
     const url = ghlContact.contact_url as string | undefined;
     const what = [url ? val(url, 'Open contact') : '', ghlDone].filter(Boolean).join(' · ');
     assetLines.push(`${ghlProblems.length ? '⚠️' : rollupEmoji(stat('whizhq.ghl_customer'))}  *ClinicWhiz contact*  -  ${what || 'not updated'}`);
-    if (ghlProblems.length) assetLines.push(`        ↳ *Action:* finish checklist step 0.8 (Update Contact in GHL) by hand: ${ghlProblems.join('; ')}.`);
+    if (ghlProblems.length) assetLines.push(`        ↳ *Action:* finish checklist step 0.8 (Update Contact in GHL) by hand: ${ghlWhy}.`);
+    if (ghlContact.returning_client) {
+      assetLines.push('        ↳ *Action:* returning client, so not put in the New Client OnBoarding workflow (welcome emails and gift). Add them in ClinicWhiz if they should get it.');
+    }
+    if (ghlContact.email_opted_out === true) {
+      assetLines.push('        ↳ *Note:* this contact has opted out of email in ClinicWhiz, so the welcome emails will not reach them.');
+    }
+    if (ghlContact.created) {
+      assetLines.push('        ↳ *Action:* sales had no contact under this email. If there is an older one under another email, merge them in ClinicWhiz' + (ghlContact.returning_client ? '.' : ' before moving the deal to Closed WON, or the welcome emails and gift go out twice.'));
+    }
   }
 
   const folderId = r.clickup_folder_id as string | undefined;
