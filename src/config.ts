@@ -88,8 +88,8 @@ export const config = {
     // to '' and clickup.onboarding_list reports `skipped` for it (see
     // sampleListIdFor in steps/integrations/clickup.ts).
     practiceProListId: () => optional('CLICKUP_PRACTICE_PRO_LIST_ID', '901711324840'),
-    // No default: the "Whiz Launch - Onboarding Sample" list does not exist in
-    // ClickUp yet. Set CLICKUP_WHIZ_LAUNCH_LIST_ID in Render once it does.
+    // No default: set in Render to the "Whiz Launch - Onboarding Sample" list.
+    // Unset = Whiz Launch runs skip the checklist copy.
     whizLaunchListId: () => optional('CLICKUP_WHIZ_LAUNCH_LIST_ID'),
     // Smart Start and Whiz Works checklists ("<Program> - Onboarding Sample" in
     // the New Client Onboarding folder). Unset = that program's runs skip the

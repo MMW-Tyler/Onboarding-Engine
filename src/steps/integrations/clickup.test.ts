@@ -1,5 +1,50 @@
 import { describe, it, expect } from 'vitest';
-import { stateCode, cmsOption, parseMoney, parseDateMs, contractMonths, resolveFields, markdownToPlain, descriptionFor, dependencyEdges, copyTaskBody, needsDetail } from './clickup.js';
+import { stateCode, cmsOption, parseMoney, parseDateMs, contractMonths, resolveFields, markdownToPlain, descriptionFor, dependencyEdges, copyTaskBody, needsDetail, trackerFieldValues } from './clickup.js';
+import { packageOf } from '../../lib/packages.js';
+import type { StepContext } from '../../types.js';
+
+describe('trackerFieldValues - the Master Account Tracker row', () => {
+  const ctxFor = (profile: Record<string, string>) => ({ run: { id: 'r1', client_profile_json: profile } }) as unknown as StepContext;
+
+  it('fills a Smart Start row with the 2027 price and counts, and says which agreement it used', () => {
+    const { desired } = trackerFieldValues(ctxFor({}), packageOf('Smart Start Program, Webinar a-la-carte'), 'Duda');
+    expect(desired['Monthly Committment']).toBe(2597);
+    expect(desired['Press Releases']).toBe('Custom (See Notes)');
+    expect(desired['Website CMS']).toBe('Other');
+    expect(String(desired.Notes)).toContain('2 press releases per year');
+    expect(String(desired.Notes)).toContain('Price and scope are from the 2027 agreement');
+  });
+  it('lets the invoiced amount win and flags the difference (a 2026 agreement signed late)', () => {
+    const { desired } = trackerFieldValues(ctxFor({ invoice_amount: '$3,497' }), packageOf('Practice Pro'), undefined);
+    expect(desired['Monthly Committment']).toBe(3497);
+    expect(String(desired.Notes)).toContain('differs from the Practice Pro list price ($3597)');
+  });
+  it('leaves the monthly commitment and the ads choice blank on Whiz Launch', () => {
+    const { desired } = trackerFieldValues(ctxFor({}), packageOf('The Whiz Launch Program'), undefined);
+    expect(desired['Monthly Committment']).toBeUndefined();
+    expect(desired['Lead Gen Ads Management']).toBeUndefined();
+    expect(String(desired.Notes)).toContain('3 payments of $1,666.67');
+  });
+  it('does not flag a Whiz Launch installment, and names the website add-on when the invoice shows it', () => {
+    const notesFor = (invoice_amount: string) =>
+      String(trackerFieldValues(ctxFor({ invoice_amount }), packageOf('Whiz Launch'), undefined).desired.Notes);
+    for (const amount of ['$1,666.67', '$1,667', '$5,000']) {
+      expect(notesFor(amount)).not.toContain('differs from');
+      expect(notesFor(amount)).toContain('Billing: $5000 total');
+    }
+    for (const amount of ['$2,999', '$8,997']) {
+      expect(notesFor(amount)).not.toContain('differs from');
+      expect(notesFor(amount)).toContain('website add-on ($8,997 total)');
+      expect(notesFor(amount)).toContain('Billing: $8997 total');
+      expect(notesFor(amount)).not.toContain('$5000');
+    }
+    expect(notesFor('$4,000')).toContain('differs from the Whiz Launch program total ($5000)');
+  });
+  it('says nothing about an agreement year when the package is unknown', () => {
+    const { desired } = trackerFieldValues(ctxFor({}), null, undefined);
+    expect(String(desired.Notes)).not.toContain('agreement');
+  });
+});
 
 describe('stateCode - matches the tracker State dropdown', () => {
   it('accepts codes and full names', () => {

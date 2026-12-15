@@ -11,12 +11,21 @@
  * the live field definitions, so renaming an option in ClickUp shows up as a
  * warn in the run log instead of writing a stale UUID.
  *
- * Source of truth: the 2026 program agreements in Drive
- * (Smart_Start_Agreement / Practice_Pro_Agreement / Whiz_Works_Agreement /
- * Whiz_Launch_Program_Agreement, Exhibit A "Scope of Services"). Keep this
- * table in sync when a program's scope changes; it is deliberately data, not
- * logic.
+ * Source of truth: the 2027 program agreements (PandaDoc / Drive, Exhibit A
+ * "Scope of Services"), which replaced the 2026 ones in December 2026 for every
+ * new client and upgrade. Clients who signed a 2026 agreement keep those terms,
+ * so clickup.master_tracker says in Notes which year it filled in. Keep this
+ * table (and AGREEMENT_YEAR) in sync when a program's scope changes; it is
+ * deliberately data, not logic.
+ *
+ * Picking an option: WhizHQ's Whizbot compares these dropdowns with the signed
+ * agreement. A count it can read ("1 Quarterly") has to be exactly right; when
+ * the dropdown has no option for the real count, use "Custom (See Notes)",
+ * which Whizbot never compares, and put the count in scopeNotes.
  */
+
+/** The agreement version PACKAGES and deliverables.ts describe. */
+export const AGREEMENT_YEAR = 2027;
 
 export type PackageKey = 'smart_start' | 'practice_pro' | 'whiz_works' | 'whiz_launch';
 
@@ -47,17 +56,25 @@ export interface PackageDefinition {
   deliverables: Record<string, string>;
   /** Scope notes that no tracker field can express (cadences, counts). */
   scopeNotes: string[];
+  /**
+   * Invoice amounts other than `price` that the agreement itself sets, so the
+   * tracker does not flag them as a mismatch. `total` is the program total that
+   * amount belongs to, and `note` is added to Notes.
+   */
+  otherInvoices?: { amount: number; total: number; note: string }[];
 }
 
+const WEBSITE_ADD_ON = 'Invoice matches the $3,997 website add-on ($8,997 total): website work and hosting are included, so set MMW Hosting and MMW Built Website to match.';
+
 /**
- * Deliverables shared by the three ongoing retainers (Exhibit A of each
- * agreement): SEO/AEO, 2+ blogs a month, GBP optimization + posts, 40+
- * directory listings, WordPress hosting, and the ClinicWhiz (GHL) CRM with
- * review automation.
+ * Deliverables shared by all four programs (Exhibit A of each agreement):
+ * SEO/AEO, blogs, GBP optimization + posts, directory listings, WordPress
+ * hosting, and the ClinicWhiz (GHL) CRM with review automation.
  *
  * Whiz Launch spreads this too but overrides the pieces a 3-month launch sprint
  * does differently (fixed blog/listing counts) or does not include at all
- * (hosting - those clients keep their own website).
+ * (hosting - those clients keep their own website). Ads are not here because
+ * Whiz Launch only has them when the client picks them.
  */
 const COMMON: Record<string, string> = {
   'SEO Services': 'Yes',
@@ -68,7 +85,6 @@ const COMMON: Record<string, string> = {
   'MMW Hosting': 'Yes',
   'GHL Subaccount': 'Yes',
   'Reputation Management': 'Yes',
-  'Lead Gen Ads Management': 'Yes',
   // Organic social is the client's own job on every program - MMW never posts
   // for them, it only supplies the Dr. Social Whiz platform where included.
   'DFY Social Media': 'No',
@@ -80,11 +96,13 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     key: 'smart_start',
     contractType: 'Smart Start',
     billing: 'monthly',
-    price: 2497,
+    price: 2597,
     termMonths: 12,
     deliverables: {
       ...COMMON,
-      'Press Releases': '1 Annually',
+      'Lead Gen Ads Management': 'Yes',
+      // Two a year; the dropdown has no such option.
+      'Press Releases': 'Custom (See Notes)',
       // Smart Start is for practices that run their own email, social, and events.
       'E-Mail Marketing': 'No',
       'Dr. Social Whiz Access': 'No',
@@ -94,8 +112,11 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     },
     scopeNotes: [
       'SEO/AEO + 2 blogs per month',
-      '1 press release per year',
+      '2 press releases per year (launch release timed to the website, then a milestone release)',
       'Meta ads - 1 topic',
+      'ChatGPT business profile setup + quarterly AI visibility check',
+      'Monthly performance report',
+      '1 hr/month of professional services included, $300/hr beyond that (written approval required first)',
       'Client runs their own email marketing, social, and events (a-la-carte)',
     ],
   },
@@ -103,15 +124,17 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     key: 'practice_pro',
     contractType: 'Practice Pro',
     billing: 'monthly',
-    price: 3497,
+    price: 3597,
     termMonths: 12,
     deliverables: {
       ...COMMON,
-      'Press Releases': '1 Quarterly',
+      'Lead Gen Ads Management': 'Yes',
+      // Six a year; the dropdown has no such option.
+      'Press Releases': 'Custom (See Notes)',
       'E-Mail Marketing': 'Yes',
       'E-Mail Marketing Platorm': 'GHL', // field name is misspelled in ClickUp
       'Dr. Social Whiz Access': 'Yes',
-      // One signature screening event a year; the dropdown has no "1 Annually"
+      // One signature experience a year; the dropdown has no "1 Annually"
       // option, so the cadence lives in the Notes field instead.
       'Events & Webinars': 'Yes',
       'Lead Magnet': 'Yes',
@@ -119,23 +142,32 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     },
     scopeNotes: [
       'SEO/AEO + 2 blogs per month',
-      '1 press release per quarter (4/year)',
-      'Ads - 1 platform, up to 2 topics',
-      '1 signature screening event or webinar per year',
+      '6 press releases per year, including the website launch release',
+      'Ads - up to 2 platforms (Meta, Google, ChatGPT), 2 topics total',
+      '1 signature experience per year: event, webinar, licensed screening or Top Docs Podcast interview (client picks)',
+      'ChatGPT business profile setup + quarterly AI visibility check',
+      'Patient referral program',
       'Graphic design - 2 projects per year',
-      'Healthcare Impact Award + award nomination submissions',
+      'Healthcare Impact Award + other award nominations once Google reviews reach 50+ at a 4.8+ average (award fees not included)',
+      'Monthly performance report',
+      '2 hrs/month of professional services included, $300/hr beyond that (written approval required first)',
     ],
   },
   /**
-   * The 3-month new-practice launch sprint (2026 Whiz Launch Program Agreement).
+   * The 3-month new-practice launch sprint (Whiz Launch Program Agreement).
    * Everything here is delivered ONCE inside the Program Term rather than on a
    * monthly rotation, which is why several fields read "Custom (See Notes)"
    * where a retainer would read "Yes": the tracker's dropdowns describe an
    * ongoing cadence and this program has none.
    *
-   * The two structural differences from Practice Pro, whose scope it otherwise
-   * tracks closely: the client keeps their own website (no build, no MMW
-   * hosting), and the whole engagement is a fixed $5,000 rather than a retainer.
+   * The structural differences from Practice Pro: the client keeps their own
+   * website (no website work and no MMW hosting unless they buy the $3,997
+   * add-on), there are no professional service hours, and the whole engagement
+   * is a fixed $5,000 rather than a retainer.
+   *
+   * 'Lead Gen Ads Management' is left out on purpose: the client picks a
+   * newsletter OR Meta ads, and that dropdown only offers Yes and No. It stays
+   * blank until someone records the choice.
    */
   whiz_launch: {
     key: 'whiz_launch',
@@ -172,13 +204,20 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
       '1 press release, distributed for media pickup',
       '20+ directory listings (one-time push, not the retainers\' 40+ ongoing)',
       'GBP optimization + posts, 5-star Google review campaigns',
-      'Dr. Social Whiz scheduler access + Meta ad management',
-      'Client picks ONE: monthly email newsletter OR a dedicated Meta ad campaign - confirm at the strategy session and record it here',
+      'ChatGPT business profile setup (a brand-new practice can only claim it once ChatGPT lists it)',
+      'Dr. Social Whiz scheduler access',
+      'Client picks ONE: monthly email newsletter OR Meta ad management on 1 topic - confirm at the strategy session, record it here and set Lead Gen Ads Management',
       '1 event or webinar, fully managed (Eventbrite, invite funnel, social, email, SMS, RSVP, post-event follow-up). Client owes 6-8 weeks notice, so book the date early',
-      'Client keeps their own website - MMW does not build or host it',
-      '3 hrs/month of professional services included, $300/hr beyond that (written approval required first)',
+      'No website work or hosting included - only with the $3,997 website add-on ($8,997 total)',
+      'No professional service hours - out-of-scope work is $300/hr (written approval required first)',
       'Wrap-up: performance report, before/after snapshot, final results meeting',
-      'Day 45: second $2,500 payment. Day 60: MMW contacts the client to review results and discuss converting to a retainer (converting waives the retainer onboarding fee)',
+      'Payment: in full at signing, or 3 payments of $1,666.67 (signing, Day 30, Day 60)',
+      'Day 60: MMW contacts the client to review results and discuss converting to a retainer (converting waives the retainer setup fee)',
+    ],
+    otherInvoices: [
+      { amount: 1666.67, total: 5000, note: '' }, // one of the 3 payments
+      { amount: 2999, total: 8997, note: WEBSITE_ADD_ON }, // one of 3 payments with the add-on
+      { amount: 8997, total: 8997, note: WEBSITE_ADD_ON },
     ],
   },
   whiz_works: {
@@ -189,6 +228,7 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     termMonths: 12,
     deliverables: {
       ...COMMON,
+      'Lead Gen Ads Management': 'Yes',
       'Press Releases': '1 Monthly',
       'E-Mail Marketing': 'Yes',
       'E-Mail Marketing Platorm': 'GHL',
@@ -200,11 +240,16 @@ export const PACKAGES: Record<PackageKey, PackageDefinition> = {
     scopeNotes: [
       'SEO/AEO + 3 blogs per month',
       '1 press release per month (12/year)',
-      'Ads - both platforms, up to 2 topics each',
-      '4 events or webinars per year (1 per quarter)',
+      'Ads - any of Meta, Google and ChatGPT, up to 3 topics total',
+      '4 signature experiences per year, 1 per quarter: event, webinar, licensed screening or Top Docs Podcast interview (client picks)',
+      'ChatGPT business profile setup and upkeep + quarterly AI visibility check',
+      'Patient referral program',
       'Graphic design - 4 projects per year',
       'Monthly executive dashboard',
-      'Top Doctor Magazine interview + feature, award nominations',
+      'Top Doctor Magazine interview + feature',
+      'Healthcare Impact Award + other award nominations once Google reviews reach 50+ at a 4.8+ average (award fees not included)',
+      '10% off the Book Publishing Service',
+      '3 hrs/month of professional services included, $300/hr beyond that (written approval required first)',
     ],
   },
 };

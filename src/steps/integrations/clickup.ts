@@ -2,7 +2,7 @@ import type { OnboardingRun, Step, StepContext } from '../../types.js';
 import { db } from '../../supabase.js';
 import { callApi } from '../../lib/http.js';
 import { config } from '../../config.js';
-import { packageKeyOf, packageOf, type PackageDefinition } from '../../lib/packages.js';
+import { AGREEMENT_YEAR, packageKeyOf, packageOf, type PackageDefinition } from '../../lib/packages.js';
 import { profileOf, siblingOutput, simId, simulated } from './util.js';
 import { CLIENT_WORK_DESCRIPTION, CLIENT_WORK_LIST, SERVICE_COLORS, SERVICE_OPTIONS, deliverablesFor } from '../../lib/deliverables.js';
 
@@ -693,7 +693,7 @@ export function resolveFields(
  * engine cannot know at Wave 1 (Account Executive, Happiness Level, meeting
  * dates) are deliberately left for a human.
  */
-function trackerFieldValues(
+export function trackerFieldValues(
   ctx: StepContext,
   pkg: PackageDefinition | null,
   platform: string | undefined,
@@ -736,16 +736,22 @@ function trackerFieldValues(
   if (/new|build|clone/.test(build)) desired['MMW Built Website'] = 'In Progress';
   else if (/hosting|transfer|existing|glow|none/.test(build)) desired['MMW Built Website'] = 'No';
 
+  // An installment or add-on total the agreement itself sets is not a mismatch
+  // (within a dollar: reps round $1,666.67).
+  const known = invoiced ? pkg?.otherInvoices?.find((i) => Math.abs(i.amount - invoiced) < 1) : undefined;
+
   const notes = [
     pkg ? `${pkg.contractType} scope: ${pkg.scopeNotes.join('; ')}.` : '',
     pkg && pkg.billing === 'fixed'
-      ? `Billing: $${pkg.price} total for the ${pkg.termMonths}-month program, not a monthly retainer - Monthly Committment left blank on purpose.`
+      ? `Billing: $${known?.total ?? pkg.price} total for the ${pkg.termMonths}-month program, not a monthly retainer - Monthly Committment left blank on purpose.`
       : '',
     pkg && pkg.billing === 'fixed' && fromIntake !== pkg.termMonths
       ? `Intake says the contract runs ${fromIntake} months, but ${pkg.contractType} is a fixed ${pkg.termMonths}-month term - renewal date set from the agreement.`
       : '',
+    pkg ? `Price and scope are from the ${AGREEMENT_YEAR} agreement. If the client signed an earlier version, correct these fields to match it.` : '',
     p.special_additions ? `Special additions promised: ${p.special_additions}` : '',
-    invoiced && pkg && invoiced !== pkg.price
+    known?.note ?? '',
+    invoiced && pkg && invoiced !== pkg.price && !known
       ? `Invoice amount on intake ($${invoiced}) differs from the ${pkg.contractType} ${pkg.billing === 'fixed' ? 'program total' : 'list price'} ($${pkg.price}) - confirm before billing.`
       : '',
     'Set by OnboardEngine from the Sales Intake form.',
@@ -837,7 +843,9 @@ async function masterTrackerDry(ctx: StepContext): Promise<Record<string, unknow
 // added) and adds the program's dated deliverables for the year.
 //
 // Re-runnable: the list and field are found by name, and a task already in the
-// list with the same name is skipped.
+// list with the same name is skipped. Names changed with the 2027 agreements,
+// so re-running this for a client seeded before that adds the new set next to
+// the old one.
 
 function folderIdOf(ctx: StepContext, cloneOut: Record<string, unknown> | null | undefined): string | undefined {
   const fromRun = ctx.run.clickup_folder_id as string | undefined;

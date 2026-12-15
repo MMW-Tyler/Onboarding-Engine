@@ -7,17 +7,41 @@ const names = (k: Parameters<typeof deliverablesFor>[0]) => deliverablesFor(k, S
 
 describe('deliverablesFor - the Client Work list seed', () => {
   it('follows each agreement: press releases after the first one in onboarding', () => {
-    expect(names('practice_pro').filter((n) => n.startsWith('Press release'))).toEqual(['Press release 2 of 4', 'Press release 3 of 4', 'Press release 4 of 4']);
+    expect(names('practice_pro').filter((n) => n.startsWith('Press release'))).toEqual([2, 3, 4, 5, 6].map((n) => `Press release ${n} of 6`));
     expect(names('whiz_works').filter((n) => n.startsWith('Press release'))).toHaveLength(11);
     expect(names('whiz_works')).toContain('Press release 12 of 12');
-    expect(names('smart_start')).toEqual(['Annual press release distributed']);
+    expect(names('smart_start').filter((n) => n.startsWith('Press release'))).toEqual(['Press release 2 of 2']);
   });
 
   it('carries events and design projects at the agreed counts', () => {
     expect(names('practice_pro').filter((n) => /event/i.test(n))).toHaveLength(1);
-    expect(names('whiz_works').filter((n) => /^Event or webinar/.test(n))).toHaveLength(4);
+    expect(names('whiz_works').filter((n) => /^Signature event/.test(n))).toHaveLength(4);
     expect(names('practice_pro').filter((n) => /graphic design/i.test(n))).toHaveLength(2);
     expect(names('whiz_works').filter((n) => /graphic design/i.test(n))).toHaveLength(4);
+  });
+
+  it('gives every retainer four AI visibility checks, and the referral program from Practice Pro up', () => {
+    for (const k of ['smart_start', 'practice_pro', 'whiz_works'] as const) {
+      expect(names(k).filter((n) => n.startsWith('AI visibility check'))).toHaveLength(4);
+    }
+    expect(names('smart_start')).not.toContain('Patient referral program launched');
+    expect(names('practice_pro')).toContain('Patient referral program launched');
+    expect(names('whiz_works')).toContain('Patient referral program launched');
+    expect(names('whiz_launch').some((n) => /AI visibility|referral/i.test(n))).toBe(false);
+  });
+
+  // WhizHQ's Whizbot reads finished task names as proof of delivery
+  // (mmw-platform core/whiz/desks/account/tracker.js TASK_KEYS, copied here).
+  it('names tasks so Whizbot can match them to the agreement item', () => {
+    const event = (n: string) => /\b(webinar|event|open house|lunch (and|&) learn|seminar|workshop)\b/i.test(n)
+      && !/\b(post|flyer|social|email|graphic|reminder|follow[- ]?up|recording|eventbrite|rsvp|invite)\w*/i.test(n);
+    expect(names('practice_pro').filter(event)).toHaveLength(1);
+    expect(names('whiz_works').filter(event)).toHaveLength(4);
+    expect(names('whiz_launch').filter(event)).toHaveLength(1);
+    for (const k of ['practice_pro', 'whiz_works'] as const) {
+      expect(names(k).some((n) => /impact award/i.test(n))).toBe(true);
+      expect(names(k).some((n) => /lead magnet/i.test(n))).toBe(true);
+    }
   });
 
   it('keeps Whiz Launch inside its 90-day term', () => {

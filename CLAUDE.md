@@ -53,10 +53,9 @@ Three separate ClickUp things get created per Wave 1 run - don't confuse them:
    Which list a run copies is decided by `sampleListIdFor` in
    `steps/integrations/clickup.ts`: Practice Pro ->
    `CLICKUP_PRACTICE_PRO_LIST_ID` (defaulted to `901711324840`), Whiz Launch ->
-   `CLICKUP_WHIZ_LAUNCH_LIST_ID` (no default: its sample list
+   `CLICKUP_WHIZ_LAUNCH_LIST_ID` (no default; set in Render to
    `1600320000016689`, "Whiz Launch - Onboarding Sample (DRAFT, verify against
-   agreement)", waits on a check against the Whiz Launch agreement; set the id
-   in Render to turn it on), Smart Start -> `CLICKUP_SMART_START_LIST_ID`
+   agreement)", which is still on 2026 terms), Smart Start -> `CLICKUP_SMART_START_LIST_ID`
    (defaulted to `1600320000016613`), Whiz Works -> `CLICKUP_WHIZ_WORKS_LIST_ID`
    (defaulted to `1600320000016666`). The three samples were built 2026-11-05 from
    WhizHQ's Onboarding Manager playbooks (core/onboarding-manager/ in
@@ -75,12 +74,12 @@ billed, its term, and the tracker's deliverable dropdowns (SEO Services, Blogs, 
 Optimization/Posting, Citations, Press Releases, E-Mail Marketing (+ Platform),
 Dr. Social Whiz Access, Events & Webinars, Lead Magnet, Lead Gen Ads Management,
 Reputation Management, MMW Hosting, GHL Subaccount, Top Doctor Magazine
-Feature, DFY Social Media, Video Services). **Source of truth is the 2026
-program agreements in Drive** (`Smart_Start_Agreement (2026)`,
-`Practice_Pro_Agreement (2026)`, `Whiz_Works_Agreement (2026)`, Exhibit A) —
-update the table when a program's scope changes. Cadences the dropdowns can't
-express (2 blogs/mo, 1 event a year, graphic-design projects) go into the
-tracker's Notes field, along with the intake's "special additions".
+Feature, DFY Social Media, Video Services). **Source of truth is the 2027
+program agreements** (PandaDoc, Exhibit A; they replaced the 2026 ones in
+December 2026, see "2027 program terms"). Update the table when a program's
+scope changes. Cadences the dropdowns can't express (2 blogs/mo, 6 press
+releases a year, graphic-design projects) go into the tracker's Notes field,
+along with the intake's "special additions".
 
 **Billing shape matters.** A `billing: 'monthly'` program writes its price (or
 the intake's invoice amount, which wins) into `Monthly Committment`. A
@@ -106,8 +105,9 @@ and `lib/places.ts` doesn't return coordinates.
 ## Whiz Launch (2026-09-17)
 
 The fourth program, and the first one that is **not** an ongoing retainer: a
-fixed 3-month, $5,000 new-practice launch sprint ($2,500 at signing, $2,500 on
-Day 45), sold to practices that already have a website.
+fixed 3-month, $5,000 new-practice launch sprint (in full at signing, or 3
+payments of $1,666.67 at signing, Day 30 and Day 60), sold to practices that
+already have a website. Website work is only included with the $3,997 add-on.
 
 **It runs `full_onboarding` unchanged.** Every step applies, so there is no
 `whiz_launch` recipe. What differs is data, not flow: the `packages.ts` entry,
@@ -127,7 +127,7 @@ Things that look like they should differ but don't:
 - **The website answer is still theirs, not ours.** Same rule as everywhere:
   `profile.website_url` is the client's existing site, `run.domain` is the
   sending domain the engine bought. `MMW Hosting` and `MMW Built Website` are
-  both `No` for this program.
+  both `No` for this program, unless the client bought the website add-on.
 
 The real risk is the clock, not the scope. Warmup needs weeks, A2P 10DLC
 approval needs days, and the client owes 6-8 weeks' notice for the event, which
@@ -136,15 +136,10 @@ slips. `slack.wave1_rollup` now carries an A2P action line under the GHL
 sub-account for exactly this reason (all programs, not just Whiz Launch — 10DLC
 is a manual submission, deliberately not automated, see the A2P note below).
 
-Still outstanding, both human jobs in ClickUp:
-
-1. **No "Whiz Launch" option on the tracker's Contract Type dropdown.** Until
-   someone adds it, `clickup.master_tracker` reports it in `fields_unresolved`
-   and leaves the field blank rather than writing garbage.
-2. **No "Whiz Launch - Onboarding Sample" list.** Until one exists and
-   `CLICKUP_WHIZ_LAUNCH_LIST_ID` is set, `clickup.onboarding_list` skips, so
-   these clients get no onboarding checklist — which is the worst thing to be
-   missing on a program whose whole risk is scheduling.
+Both ClickUp pieces now exist: the tracker's Contract Type dropdown has a
+"Whiz Launch" option (checked 2026-12-15), and `CLICKUP_WHIZ_LAUNCH_LIST_ID`
+points at the Whiz Launch sample list. That sample is still a draft on 2026
+terms (see "2027 program terms").
 
 ## State as of 2026-11-11 (read this first; it corrects older notes below)
 
@@ -184,12 +179,55 @@ Still outstanding, both human jobs in ClickUp:
   `CLICKUP_WHIZ_LAUNCH_LIST_ID` = `1600320000016689` and `SLACK_ALERT_USER_ID`
   were set 2026-11-11. The Whiz Launch sample list is still named "DRAFT,
   verify against agreement", and the tracker still has no "Whiz Launch"
-  Contract Type option.
+  Contract Type option (it has one as of 2026-12-15).
 - **Sales Intake form** has the three returning-client questions as of
   2026-11-11, right after "Name Of Office". **The intake zap does not forward
   them yet**, and it still creates a Slack channel for every submission. Both
   need an edit in Zapier (Tyler's login).
 - **The plan is free, not starter**, whatever `render.yaml` says. It sleeps.
+
+## 2027 program terms and the Webflow false match (2026-12-15)
+
+- **What went wrong:** The Women's Pain Institute signed the 2027 Smart Start
+  agreement ($2,597, 2 press releases a year), but its tracker row and Client
+  Work list came out with the 2026 terms ($2,497, 1 press release). All four
+  programs changed, so `packages.ts` and `deliverables.ts` now hold the 2027
+  terms and `AGREEMENT_YEAR` says so.
+- **Clients who signed a 2026 agreement keep 2026 terms.** The engine cannot
+  tell which version was signed, so the tracker's Notes always say which year
+  was filled in. The intake's invoice amount still wins for Monthly Committment
+  and a difference from the list price is flagged there.
+- **Dropdowns and Whizbot:** WhizHQ's Whizbot compares the tracker's dropdowns
+  with the signed agreement, so a count there must be exactly right. The
+  tracker has no "2 a year" or "6 a year" press release option, so Smart Start
+  and Practice Pro use `Custom (See Notes)`, which Whizbot skips. Whizbot also
+  reads finished Client Work task names as proof of delivery: keep "event" in
+  the signature experience names.
+- **Do not re-run `clickup.client_work` on a client onboarded before this.** It
+  skips tasks by name, and the names changed ("Press release 2 of 4" is now
+  "2 of 6"), so a re-run adds the new set next to the old one.
+- **Still on 2026 terms, outside this repo (as of 2026-12-15):** the ClickUp
+  onboarding sample lists (no ChatGPT business profile task; the Whiz Launch
+  sample still has "Day 45: Confirm Second $2,500 Payment Received"), and in
+  WhizHQ the Onboarding Manager playbooks that mirror them
+  (`core/onboarding-manager/playbooks-programs.js`), the Academy pages, the
+  Marketing Analysis deck prices (`modules/marketing-analysis/public/deck-model.js`)
+  and Whizbot's agreement reader, which does not know the 2027 wording.
+- **Whiz Launch invoices:** $1,666.67, $2,999 and $8,997 are amounts the
+  agreement sets (`otherInvoices`), so they are not flagged as a mismatch. The
+  last two mean the client bought the website add-on, and Notes says so.
+- **Award condition:** the agreements list the Healthcare Impact Award without a
+  condition in Exhibit A and under the 50+ reviews at 4.8+ rule in Exhibit C. The
+  task follows Exhibit C, like WhizHQ's checklist step 3.18.
+- **Webflow:** `crawl.detect_platform` matched `/\.w-/` as a Webflow class. That
+  is also every Tailwind width class, so a Duda site and wishealth.net (its
+  October site; it runs WordPress now) were recorded as Webflow on that alone.
+  Webflow now needs its own markers
+  (`data-wf-*`, `website-files.com`, the generator tag, a `webflow.io` host),
+  Duda also matches `multiscreensite.com`, and an embedded HubSpot form no longer
+  counts as HubSpot CMS. Scoring is `scorePlatforms`, tested in
+  `crawl.test.ts`. A tie goes to the first entry in `SIGNATURES`, so never add a
+  pattern an ordinary page can match.
 
 ## Client folder: one list and the Client Panel (2026-11-23)
 
@@ -208,7 +246,8 @@ Still outstanding, both human jobs in ClickUp:
 - **`clickup.client_work`** finds or creates "Client Work" and its Service field
   (POST `/list/{id}/field`, live though undocumented), then adds the program's
   dated deliverables from `src/lib/deliverables.ts`: the year's press releases
-  after the first, events, design projects, award nominations, lead magnet. Not
+  after the first, signature experiences, AI visibility checks, design projects,
+  the referral program, award nominations, lead magnet. Not
   the first 90 days (the onboarding checklist has those) and not monthly
   production (WhizHQ tracks blogs, GBP posts, newsletters, reports). A cloned
   folder reads as deleted with no lists for a few seconds, so the step retries

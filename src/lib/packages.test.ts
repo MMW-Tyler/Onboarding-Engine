@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { packageKeyOf, packageOf, isOnboardingPackage, PACKAGES } from './packages.js';
+import { AGREEMENT_YEAR, packageKeyOf, packageOf, isOnboardingPackage, PACKAGES } from './packages.js';
 
 describe('packageKeyOf - matches the free-text package answers reps type', () => {
   it('reads the real intake values', () => {
@@ -36,11 +36,37 @@ describe('isOnboardingPackage - gates the intake webhook', () => {
   });
 });
 
-describe('deliverables match the 2026 agreements', () => {
-  it('scales press releases with the program', () => {
-    expect(PACKAGES.smart_start.deliverables['Press Releases']).toBe('1 Annually');
-    expect(PACKAGES.practice_pro.deliverables['Press Releases']).toBe('1 Quarterly');
+describe('deliverables match the 2027 agreements', () => {
+  it('carries the 2027 prices', () => {
+    expect(AGREEMENT_YEAR).toBe(2027);
+    expect(PACKAGES.smart_start.price).toBe(2597);
+    expect(PACKAGES.practice_pro.price).toBe(3597);
+    expect(PACKAGES.whiz_works.price).toBe(5497);
+  });
+  it('scales press releases with the program, in Notes when the dropdown has no such count', () => {
+    expect(PACKAGES.smart_start.deliverables['Press Releases']).toBe('Custom (See Notes)');
+    expect(PACKAGES.smart_start.scopeNotes.join(' ')).toContain('2 press releases per year');
+    expect(PACKAGES.practice_pro.deliverables['Press Releases']).toBe('Custom (See Notes)');
+    expect(PACKAGES.practice_pro.scopeNotes.join(' ')).toContain('6 press releases per year');
     expect(PACKAGES.whiz_works.deliverables['Press Releases']).toBe('1 Monthly');
+  });
+  it('puts the ChatGPT profile in every program and the AI visibility check in the retainers', () => {
+    for (const pkg of Object.values(PACKAGES)) expect(pkg.scopeNotes.join(' ')).toContain('ChatGPT business profile');
+    for (const key of ['smart_start', 'practice_pro', 'whiz_works'] as const) {
+      expect(PACKAGES[key].scopeNotes.join(' ')).toContain('quarterly AI visibility check');
+    }
+  });
+  it('gives ads to the retainers and leaves the field blank on Whiz Launch, where the client chooses', () => {
+    for (const key of ['smart_start', 'practice_pro', 'whiz_works'] as const) {
+      expect(PACKAGES[key].deliverables['Lead Gen Ads Management']).toBe('Yes');
+    }
+    expect(PACKAGES.whiz_launch.deliverables['Lead Gen Ads Management']).toBeUndefined();
+  });
+  it('gives professional service hours to the retainers only', () => {
+    expect(PACKAGES.smart_start.scopeNotes.join(' ')).toContain('1 hr/month');
+    expect(PACKAGES.practice_pro.scopeNotes.join(' ')).toContain('2 hrs/month');
+    expect(PACKAGES.whiz_works.scopeNotes.join(' ')).toContain('3 hrs/month');
+    expect(PACKAGES.whiz_launch.scopeNotes.join(' ')).toContain('No professional service hours');
   });
   it('gives email marketing + Dr. Social Whiz to Practice Pro and up, not Smart Start', () => {
     expect(PACKAGES.smart_start.deliverables['E-Mail Marketing']).toBe('No');

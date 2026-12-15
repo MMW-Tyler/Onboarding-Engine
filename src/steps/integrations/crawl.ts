@@ -48,8 +48,11 @@ const SIGNATURES: Signature[] = [
     host: [/myshopify\.com/i],
   },
   {
+    // Only markers Webflow itself writes. This used to include `/\.w-/` for its
+    // CSS classes (`.w-nav`), which also matches every Tailwind width class
+    // (`.w-4{`): two sites with no trace of Webflow were recorded as Webflow.
     platform: 'Webflow',
-    html: [/<meta[^>]+generator[^>]+Webflow/i, /assets\.website-files\.com/i, /assets-global\.website-files\.com/i, /\.w-/i],
+    html: [/<meta(?=[^>]+generator)[^>]+Webflow/i, /\bwebsite-files\.com/i, /\sdata-wf-(?:site|page|domain)=/i, /\b(?:uploads-ssl|assets)\.webflow\.com/i],
     host: [/webflow\.io/i],
   },
   {
@@ -59,7 +62,8 @@ const SIGNATURES: Signature[] = [
   },
   {
     platform: 'Duda',
-    html: [/irp\.cdn-website\.com|lirp\.cdn-website\.com/i, /dudaone|_dm_/i, /<meta[^>]+generator[^>]+Duda/i],
+    // Duda's newer editor has no `_dm_` markers: its tells are the two CDNs.
+    html: [/\bcdn-website\.com/i, /\bmultiscreensite\.com/i, /dudaone|_dm_/i, /<meta[^>]+generator[^>]+Duda/i],
   },
   {
     platform: 'Weebly',
@@ -67,7 +71,8 @@ const SIGNATURES: Signature[] = [
   },
   {
     platform: 'HubSpot CMS',
-    html: [/hs-sites\.com|hsforms|hscollectedforms/i, /<meta[^>]+generator[^>]+HubSpot/i],
+    // Not `hsforms`: that is a HubSpot form embed, which sits on any site.
+    html: [/hs-sites\.com/i, /["'(]\/(?:_hcms|hs-fs|hs\/hsstatic)\//i, /<meta[^>]+generator[^>]+HubSpot/i],
     headers: [{ name: 'x-hs-cache-config', pattern: /.+/i }],
   },
   {
@@ -117,6 +122,23 @@ const SIGNATURES: Signature[] = [
   { platform: 'Hostinger Website Builder', html: [/zyrosite\.com|assets\.zyrosite|zyro\.com/i], host: [/zyrosite\.com/i] },
   { platform: 'Carrd', html: [/carrd\.co/i], host: [/\.carrd\.co/i] },
 ];
+
+export interface PlatformScore { platform: string; hits: number; evidence: string[] }
+
+/**
+ * Score each platform by how many of its signatures match, best first. A tie
+ * keeps SIGNATURES order, so a pattern that can match an ordinary page is enough
+ * to name the wrong platform: keep every pattern specific to its platform.
+ */
+export function scorePlatforms(html: string, headers: Record<string, string>, finalUrl: string): PlatformScore[] {
+  return SIGNATURES.map((sig) => {
+    const evidence: string[] = [];
+    for (const re of sig.html ?? []) if (re.test(html)) evidence.push(`html:${re.source.slice(0, 40)}`);
+    for (const h of sig.headers ?? []) if (h.pattern.test(headers[h.name] ?? '')) evidence.push(`header:${h.name}`);
+    for (const re of sig.host ?? []) if (re.test(finalUrl)) evidence.push(`host:${re.source.slice(0, 30)}`);
+    return { platform: sig.platform, hits: evidence.length, evidence };
+  }).filter((s) => s.hits > 0).sort((a, b) => b.hits - a.hits);
+}
 
 /**
  * The host to fingerprint: the client's EXISTING site. Exported because every
@@ -404,14 +426,7 @@ async function detectPlatform(ctx: StepContext): Promise<Record<string, unknown>
   const finalUrl = site.url;
   const headers = site.headers;
 
-  // Score each platform by how many of its signatures match.
-  const scores = SIGNATURES.map((sig) => {
-    const evidence: string[] = [];
-    for (const re of sig.html ?? []) if (re.test(html)) evidence.push(`html:${re.source.slice(0, 40)}`);
-    for (const h of sig.headers ?? []) if (h.pattern.test(headers[h.name] ?? '')) evidence.push(`header:${h.name}`);
-    for (const re of sig.host ?? []) if (re.test(finalUrl)) evidence.push(`host:${re.source.slice(0, 30)}`);
-    return { platform: sig.platform, hits: evidence.length, evidence };
-  }).filter((s) => s.hits > 0).sort((a, b) => b.hits - a.hits);
+  const scores = scorePlatforms(html, headers, finalUrl);
 
   // Last resort before giving up: most builders announce themselves in the
   // generator meta tag even when none of the signatures above fit, so a site on
