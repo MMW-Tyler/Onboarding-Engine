@@ -352,6 +352,23 @@ with the URL sees that client's portal.
    `clickup.onboarding_list` and `hubspot.upsert` so those are final. An older
    WhizHQ ignores the extra fields.
 
+5. **`whizhq.ghl_customer`** (2026-12-15) -> `POST /api/automation/clients/ghl-customer`.
+   Onboarding step 0.8, which sales did by hand: in MMW's OWN ClinicWhiz (GHL)
+   sub-account the doctor becomes type Customer, is tagged `customer`, and joins
+   the **New Client OnBoarding** workflow (client emails, plus an internal "Order
+   welcome gifts" notice). HubSpot's half is `hubspot.upsert`. It goes through
+   WhizHQ because `GHL_API_KEY` is agency-level and cannot touch contacts.
+   - Added as a new contact when missing. The office manager is only marked
+     Customer if already there, and never enrolled (each person in the workflow
+     orders another gift), unless the intake has no doctor email.
+   - Depends only on the intake, not on `whizhq.create_client`.
+   - A part that does not work is retried, then the step SUCCEEDS with `problems`
+     and the roll-up asks for it by hand. WhizHQ's Onboarding Manager reads the
+     output fields (`type_customer`, `tagged`, `enrolled`, `series_active`) to
+     close 0.8's subtasks, so do not rename them.
+   - Repeats are harmless only while "Allow re-entry" stays off on the workflow.
+   - Dry mode calls the same route with `dryRun: true`, which only reads.
+
 ### Things that will bite you if you change this
 
 - **`WHIZHQ_BASE_URL` must be the host that answers directly, no redirect.**

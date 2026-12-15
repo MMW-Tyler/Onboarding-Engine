@@ -207,6 +207,63 @@ export interface WhizPoll {
   updatedAt?: string;
 }
 
+// --- step 0.8: the client's contact in MMW's own ClinicWhiz (GHL) ----------
+
+export interface WhizGhlContact {
+  email: string;
+  first?: string;
+  last?: string;
+  company?: string;
+  /** The one contact that is added when missing and joins the email series. */
+  main: boolean;
+}
+
+/** WhizHQ's answer about the main contact. Each part is true only when it was done. */
+export interface WhizGhlCustomer {
+  contact_id?: string | null;
+  contact_url?: string | null;
+  created?: boolean;
+  type_customer?: boolean;
+  tagged?: boolean;
+  enrolled?: boolean;
+  series_active?: boolean;
+  others_marked?: number;
+  problems?: string[];
+}
+
+/**
+ * Who to send: the doctor is the main contact, the office manager rides along.
+ * With no doctor email the office manager is the main contact, so the practice
+ * still gets the series. Empty when the intake has no email at all.
+ */
+export function ghlContactsFrom(p: Record<string, string>, clientName: string): WhizGhlContact[] {
+  const company = (p.office_name || clientName || '').trim();
+  const out: WhizGhlContact[] = [];
+  if (p.doctor_email) {
+    out.push({ email: p.doctor_email, first: p.doctor_first_name, last: p.doctor_last_name, company, main: true });
+  }
+  if (p.office_manager_email) {
+    const [first, ...rest] = (p.office_manager_name || '').trim().split(/\s+/);
+    out.push({ email: p.office_manager_email, first, last: rest.join(' '), company, main: out.length === 0 });
+  }
+  return out;
+}
+
+/** All the writes landed. An email opt-out is not a failure: a retry can't fix it. */
+export function ghlCustomerDone(r: WhizGhlCustomer): boolean {
+  return r.type_customer === true && r.tagged === true && r.enrolled === true;
+}
+
+/** The roll-up's words for the main contact ("" when there is nothing to say). */
+export function ghlCustomerSummary(r: WhizGhlCustomer): string {
+  const parts: string[] = [];
+  if (r.created) parts.push('added as a new contact');
+  if (r.type_customer) parts.push('type Customer');
+  if (r.tagged) parts.push('tagged customer');
+  if (r.enrolled) parts.push('in the New Client OnBoarding workflow');
+  return parts.join(', ');
+}
+
 // --- poll interpretation (pure, unit-tested) ------------------------------
 
 const IN_FLIGHT = new Set(['pending', 'running']);

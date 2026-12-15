@@ -7,6 +7,7 @@ import { SCHEMAS } from '../../profile/canonical.js';
 import { readReturningAnswers, findPriorRun, zapChannelFrom, type RunSummary } from '../../lib/returning.js';
 import { AI_BUILDERS, CUSTOM_CODE } from '../../lib/sitebuild.js';
 import { lifecycleSummary } from './hubspot.js';
+import { ghlCustomerSummary } from '../../lib/whizhq.js';
 
 /**
  * Slack workers (spec section 11): create the client channel, post the sale
@@ -534,6 +535,7 @@ const W1_ASSET_STEPS = [
   'slack.create_channel',
   'whizhq.create_client',
   'hubspot.upsert',
+  'whizhq.ghl_customer',
   'clickup.clone_template',
   'clickup.onboarding_list',
   'clickup.master_tracker',
@@ -873,6 +875,19 @@ export function buildWave1Content(
     assetLines.push(`${rollupEmoji(stat('hubspot.upsert'))}  *HubSpot company*  —  ${v}${stage ? ` · ${stage}` : ''}`);
   }
 
+  // Onboarding step 0.8, in MMW's own ClinicWhiz. Anything that did not work is
+  // an action for sales, in the same words the checklist uses.
+  const ghlContact = out('whizhq.ghl_customer');
+  const ghlFailed = ['flagged', 'failed'].includes(stat('whizhq.ghl_customer') ?? '');
+  const ghlProblems = (ghlContact.problems as string[] | undefined) ?? (ghlFailed ? [err('whizhq.ghl_customer') || 'the step failed'] : []);
+  const ghlDone = ghlCustomerSummary(ghlContact);
+  if (ghlDone || ghlProblems.length) {
+    const url = ghlContact.contact_url as string | undefined;
+    const what = [url ? val(url, 'Open contact') : '', ghlDone].filter(Boolean).join(' · ');
+    assetLines.push(`${ghlProblems.length ? '⚠️' : rollupEmoji(stat('whizhq.ghl_customer'))}  *ClinicWhiz contact*  -  ${what || 'not updated'}`);
+    if (ghlProblems.length) assetLines.push(`        ↳ *Action:* finish checklist step 0.8 (Update Contact in GHL) by hand: ${ghlProblems.join('; ')}.`);
+  }
+
   const folderId = r.clickup_folder_id as string | undefined;
   if (folderId && team) assetLines.push(`${rollupEmoji(stat('clickup.clone_template'))}  *ClickUp folder*  —  ${val(`https://app.clickup.com/${team}/v/f/${folderId}`, 'Open folder')}`);
   const onboardingListId = out('clickup.onboarding_list').list_id as string | undefined;
@@ -1066,7 +1081,7 @@ export const slackSteps: Step[] = [
     key: 'slack.wave1_rollup', wave: 1, safetyClass: 'reversible-write',
     dependsOn: ['slack.create_channel'],
     softDependsOn: [
-      'hubspot.upsert', 'clickup.clone_template', 'clickup.onboarding_list', 'clickup.master_tracker',
+      'hubspot.upsert', 'whizhq.ghl_customer', 'clickup.clone_template', 'clickup.onboarding_list', 'clickup.master_tracker',
       'clickup.client_work', 'whizhq.clickup_folder',
       'drive.create_folders', 'ghl.provision_subaccount', 'crawl.detect_platform',
       // The client dashboard link comes from here. NOT whizhq.site_bootstrap or

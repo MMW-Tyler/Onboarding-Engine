@@ -11,6 +11,8 @@ import {
   classifyWhizError,
   clientTypeFor,
   crawlFailed,
+  ghlContactsFrom,
+  ghlCustomerDone,
   isDeadCrawl,
   pollProgressLine,
   summarizeBootstrap,
@@ -19,6 +21,7 @@ import {
   WHIZ_AMBIGUOUS,
   WHIZ_SKIPPABLE,
   type WhizBootstrapResponse,
+  type WhizGhlCustomer,
   type WhizOnboardRequest,
   type WhizOnboardResponse,
   type WhizPoll,
@@ -30,6 +33,7 @@ import {
  * exist before the AE's kickoff call.
  *
  *   whizhq.create_client   -> POST /api/automation/clients/onboard
+ *   whizhq.ghl_customer    -> POST /api/automation/clients/ghl-customer
  *   whizhq.site_bootstrap  -> POST /api/automation/site-intelligence/bootstrap
  *   whizhq.crawl_report    -> GET  ...  /bootstrap?clientId=  (polled, then Slack)
  *
@@ -591,9 +595,96 @@ async function clickupFolderDry(ctx: StepContext): Promise<Record<string, unknow
   });
 }
 
+// --- whizhq.ghl_customer (onboarding step 0.8) -----------------------------
+
+const GHL_CUSTOMER_PATH = '/api/automation/clients/ghl-customer';
+
+/**
+ * Mark the client a Customer in MMW's OWN ClinicWhiz (GHL) sub-account, where
+ * sales keeps its leads: contact type, "customer" tag, and the New Client
+ * OnBoarding workflow (the welcome email series). Sales did this by hand for
+ * every client until 2026-12-15.
+ *
+ * It goes through WhizHQ because the engine's GHL key is agency-level and
+ * cannot touch contacts; WhizHQ's installed app can. Nothing to do with
+ * ghl.provision_subaccount, which makes the CLIENT's sub-account.
+ *
+ * Safe to repeat: WhizHQ only writes what is missing, and the workflow does not
+ * allow re-entry. A part that did not work is retried, then reported in the
+ * roll-up; the step still succeeds, so WhizHQ's Onboarding Manager can close
+ * the parts that did work (it reads each field, not the status).
+ */
+async function ghlCustomerReal(ctx: StepContext): Promise<Record<string, unknown>> {
+  const contacts = ghlContactsFrom(profileOf(ctx.run), (ctx.run.client_name as string | undefined) ?? '');
+  if (!contacts.length) return { skipped: true, reason: 'no_email', problems: ['the intake has no doctor or office manager email'] };
+
+  let res: WhizGhlCustomer;
+  try {
+    res = await whizCall<WhizGhlCustomer>(ctx, GHL_CUSTOMER_PATH, 'whizhq.clients.ghl_customer', {
+      method: 'POST',
+      json: { contacts, runId: String(ctx.run.id) },
+    });
+  } catch (err) {
+    const f = classifyWhizError(err);
+    if (WHIZ_SKIPPABLE.has(f.kind)) {
+      await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.ghl_customer', parsed_error: `${f.message} - skipping` });
+      return { skipped: true, reason: 'whizhq_not_deployed', problems: ['WhizHQ could not be reached for this'] };
+    }
+    // What WhizHQ refused will be refused again.
+    if (f.kind === 'bad_request') return { skipped: true, reason: 'bad_request', problems: [f.message] };
+    throw new Error(`whizhq.ghl_customer: ${f.message} (HTTP ${f.status || 'no response'}). Safe to retry.`);
+  }
+
+  const problems = res.problems ?? [];
+  if (problems.length) {
+    await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.ghl_customer', parsed_error: problems.join('; ') });
+    if (!ghlCustomerDone(res) && ctx.attempt < ctx.step.max_attempts) {
+      throw new Error(`whizhq.ghl_customer: ${problems.join('; ')}`);
+    }
+  }
+  return {
+    contact_id: res.contact_id ?? null,
+    contact_url: res.contact_url ?? null,
+    created: res.created === true,
+    type_customer: res.type_customer === true,
+    tagged: res.tagged === true,
+    enrolled: res.enrolled === true,
+    series_active: res.series_active === true,
+    others_marked: res.others_marked ?? 0,
+    problems,
+  };
+}
+
+/** WhizHQ's own dry run: looks the contact and the workflow up, writes nothing. */
+async function ghlCustomerDry(ctx: StepContext): Promise<Record<string, unknown>> {
+  const contacts = ghlContactsFrom(profileOf(ctx.run), (ctx.run.client_name as string | undefined) ?? '');
+  if (!contacts.length) return simulated({ probe: 'skipped (no email on the intake)' });
+  try {
+    const found = await whizCall<WhizGhlCustomer>(ctx, GHL_CUSTOMER_PATH, 'whizhq.clients.ghl_customer', {
+      method: 'POST',
+      json: { contacts, runId: String(ctx.run.id), dryRun: true },
+    });
+    return simulated({ probe: 'ok', found });
+  } catch (err) {
+    return simulated({ probe: `failed: ${classifyWhizError(err).message}` });
+  }
+}
+
 // --- registration ----------------------------------------------------------
 
 export const whizhqSteps: Step[] = [
+  {
+    // Needs only the intake: a WhizHQ client that failed to create must not
+    // keep the client out of the email series. Not in phase0.gate (fail soft).
+    key: 'whizhq.ghl_customer',
+    wave: 1,
+    safetyClass: 'reversible-write',
+    dependsOn: ['profile.normalize_intake'],
+    maxAttempts: 3,
+    isApplicable: applicableWhenConfigured,
+    runReal: ghlCustomerReal,
+    runDry: ghlCustomerDry,
+  },
   {
     // Hand the client off to WhizHQ. Waits on the Slack channel (SOFT) so the
     // channel id can be mapped in the same call - a Slack problem must not stop

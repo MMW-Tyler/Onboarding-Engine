@@ -19,6 +19,9 @@ export const recipes: Record<string, string[]> = {
     'crawl.detect_platform',
     'slack.create_channel',
     'hubspot.upsert',
+    // Onboarding step 0.8 in MMW's own ClinicWhiz (GHL): the doctor becomes type
+    // Customer, tagged, and joins the New Client OnBoarding email series.
+    'whizhq.ghl_customer',
     'clickup.clone_template',
     // Practice Pro clients also get the onboarding checklist list duplicated
     // into the New Client Onboarding folder (skipped for other packages).
