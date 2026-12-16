@@ -983,19 +983,20 @@ export function buildWave1Content(
     // The engine makes mg.<domain> in MMW's own Mailgun account and writes its
     // DNS, but nothing connects it to the client's ClinicWhiz (GHL) sub-account,
     // so the sub-account keeps sending from LeadConnector's shared sender. The
-    // connect needs MMW's Mailgun API key, so it is Tyler's step. The trap
-    // (The Young Lab, 2026-12-16): Email Services opens a "Create Dedicated
-    // Domain" popup, and Dedicated Domains registers the domain in
-    // LeadConnector's own Mailgun, which fails for a domain that already lives
-    // in MMW's. The working setup is Dermagnify's: SMTP Service > + Add Service >
-    // Mailgun, set as the default provider.
+    // connect needs MMW's Mailgun API key, so it is Tyler's step. It is done in
+    // the AGENCY view: Settings > Email Services > Sub-account Settings tab,
+    // the client's pencil icon > Mailgun, API key, domain (how Dermagnify's
+    // mg.dermagnifypx.com is set up). The sub-account's own Email Services page
+    // cannot do it: its "+ Add Service" has no Mailgun, and its Dedicated
+    // Domains registers the domain in LeadConnector's own Mailgun, which fails
+    // for a domain that already lives in MMW's (The Young Lab, 2026-12-16).
     if (k === 'mailgun.verify' && s === 'succeeded') {
       const v = out(k);
       const mg = (typeof v.domain === 'string' && v.domain) || (purchasedDomain ? `mg.${purchasedDomain}` : '');
       if (mg) {
         stackLines.push(
-          `        ↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *${mg}* in this client's ClinicWhiz (GHL) sub-account${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
-            `Go to *Settings → Email Services*, close the "Create Dedicated Domain" popup, then *SMTP Service → + Add Service → Mailgun*, enter *${mg}*, and select it as the *default* provider. ` +
+          `        ↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *${mg}* as this client's ClinicWhiz (GHL) sending domain${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
+            `In the *agency* view open ${val('https://app.medicalmarketingwhiz.com/settings/email_services', 'Settings → Email Services')} → *Sub-account Settings* tab, search for this client, click its pencil icon, choose *Mailgun*, enter the API key, pick *${mg}* and Save. The sub-account then shows it as its default provider. ` +
             `Do NOT use *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun, which fails because the domain already lives in MMW's Mailgun. ` +
             `Until it is connected, the sub-account sends from LeadConnector's shared sender.`,
         );

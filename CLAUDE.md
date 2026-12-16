@@ -340,9 +340,14 @@ terms (see "2027 program terms").
   (`mg.msgsndr.net`). The team's Claude then tried **Dedicated Domains** three
   times. That registers the domain in LeadConnector's own Mailgun and fails
   ("Domain Validation Failed") for a domain that already lives in MMW's.
-- **The working setup** (Dermagnify): sub-account *Settings > Email Services >
-  SMTP Service > + Add Service > Mailgun*, domain `mg.<domain>`, then select it
-  as the default provider. It needs MMW's Mailgun API key, so Tyler does it.
+- **The working setup** (Dermagnify): in the AGENCY view, *Settings > Email
+  Services* (`https://app.medicalmarketingwhiz.com/settings/email_services`) >
+  *Sub-account Settings* tab, which lists every client's provider and domain.
+  Search the client, click its pencil icon, choose *Mailgun*, enter MMW's
+  Mailgun API key, pick `mg.<domain>`, Save. The sub-account's own *SMTP
+  Service* then shows it as the default. The sub-account's own "+ Add Service"
+  cannot do it (Gmail, Yahoo Mail, Sendgrid and Other only, no Mailgun; first
+  shipped wrong in f3f7ed3). It needs MMW's Mailgun API key, so Tyler does it.
 - **So it is a manual step on the roll-up:** once `mailgun.verify` succeeds,
   `slack.wave1_rollup` puts an action line for it right under the Mailgun
   verification line (text and blocks). The domain comes from the verify
