@@ -1,5 +1,30 @@
-import { describe, it, expect } from 'vitest';
-import { buildClientFormPost, buildWave1Content } from './slack.js';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { buildClientFormPost, buildWave1Content, buildWave1RollupText, slackSteps } from './slack.js';
+
+// The roll-up's text and blocks are built from the run as stored. A fake db
+// hands back `stored.run` and `stored.steps`, and the fake callApi keeps what
+// the roll-up would have posted to Slack. The pure builders above never touch
+// either.
+const stored = vi.hoisted(() => ({ run: {} as Record<string, any>, steps: [] as Record<string, any>[], posted: [] as any[] }));
+vi.mock('../../supabase.js', () => ({
+  db: () => ({
+    from: (table: string) => {
+      const q: any = {
+        select: () => q, eq: () => q, in: () => q, lt: () => q, order: () => q, limit: () => q,
+        single: async () => ({ data: stored.run }),
+        then: (ok: any, bad: any) => Promise.resolve({ data: table === 'run_steps' ? stored.steps : [] }).then(ok, bad),
+      };
+      return q;
+    },
+  }),
+}));
+vi.mock('../../lib/http.js', async (orig) => ({
+  ...(await orig<typeof import('../../lib/http.js')>()),
+  callApi: async (_ctx: unknown, _url: string, _label: string, opts: any) => {
+    stored.posted.push(opts.json);
+    return { status: 200, ok: true, raw: '', body: { ok: true, ts: '1700000000.000100' } };
+  },
+}));
 
 /** Flatten every block's text so assertions can look for content, not layout. */
 function textOf(blocks: unknown[]): string {
@@ -404,5 +429,79 @@ describe('buildWave1Content - GHL sub-account action lines', () => {
   it('says nothing about HIPAA when there is no sub-account', () => {
     const lines = buildWave1Content({ ...run, ghl_location_id: undefined }, steps, true).assetLines.join('\n');
     expect(lines).not.toContain('HIPAA');
+  });
+});
+
+describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
+  const run = { id: 'run-1', client_name: 'The Young Lab', domain: 'theyounglabpx.com', client_profile_json: {} };
+  const verify = (output: Record<string, any>, status = 'succeeded') => ({ status, output_json: output });
+  const STEPS = {
+    'namecheap.purchase_domain': { status: 'succeeded', output_json: { domain: 'theyounglabpx.com' } },
+    'dns.ghl_records': { status: 'succeeded', output_json: {} },
+    'mailgun.verify': verify({ domain: 'mg.theyounglabpx.com', state: 'active', verified: true, mx_valid: true, dkim_valid: true }),
+    'warmup.enroll': { status: 'succeeded', output_json: {} },
+  };
+  const lines = (steps: Record<string, any>) => buildWave1Content(run, new Map<string, any>(Object.entries(steps)), true).stackLines;
+  const action = (steps: Record<string, any>) => lines(steps).find((l) => l.includes('Email Services'));
+
+  it('tells Tyler how to connect the domain, and warns off Dedicated Domains', () => {
+    const line = action(STEPS)!;
+    expect(line).toMatch(/^ {8}↳ \*Action:\* connect \*mg\.theyounglabpx\.com\* in this client's ClinicWhiz sub-account\. /);
+    expect(line).toContain('*Settings → Email Services → + Add Service → Mailgun*, enter *mg.theyounglabpx.com*, then select it as the *default* provider.');
+    expect(line).toContain('Do NOT use the "Create Dedicated Domain" popup or *Dedicated Domains*');
+    expect(line).toContain("LeadConnector's own Mailgun");
+    expect(line).toContain("It needs MMW's Mailgun API key, so Tyler does this one.");
+    expect(line).not.toContain('once Mailgun shows it verified');
+    expect(line).not.toContain('—');
+  });
+
+  it('sits right under the verification line, above the warmup line', () => {
+    const all = lines(STEPS);
+    const at = all.findIndex((l) => l.includes('Email Services'));
+    expect(all[at - 1]).toBe('✅  Mailgun verification: verified');
+    expect(all[at + 1]).toContain('Inbox warmup');
+  });
+
+  it('says to wait for verification while DNS is still propagating', () => {
+    const line = action({ ...STEPS, 'mailgun.verify': verify({ domain: 'mg.theyounglabpx.com', state: 'unverified', verified: false }) })!;
+    expect(line).toContain("connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account, once Mailgun shows it verified.");
+  });
+
+  it('falls back to mg.<purchased domain> when the verify output has no domain', () => {
+    expect(action({ ...STEPS, 'mailgun.verify': verify({ state: 'active', verified: true }) })).toContain('enter *mg.theyounglabpx.com*');
+  });
+
+  it('says nothing when verification did not succeed or did not run', () => {
+    for (const status of ['flagged', 'failed', 'simulated', 'skipped', 'pending']) {
+      expect(action({ ...STEPS, 'mailgun.verify': verify({ domain: 'mg.theyounglabpx.com', verified: true }, status) })).toBeUndefined();
+    }
+    const { 'mailgun.verify': _gone, ...withoutVerify } = STEPS;
+    expect(action(withoutVerify)).toBeUndefined();
+  });
+
+  describe('as posted and as copy-paste text', () => {
+    beforeEach(() => {
+      stored.run = { ...run, slack_channel_id: 'C123' };
+      stored.steps = Object.entries(STEPS).map(([step_key, row]) => ({ step_key, last_error: null, ...row }));
+      stored.posted.length = 0;
+      vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('is in the copy-paste roll-up text', async () => {
+      const text = await buildWave1RollupText('run-1');
+      expect(text).toContain("↳ *Action:* connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account.");
+      expect(text).toContain('Do NOT use the "Create Dedicated Domain" popup');
+    });
+
+    it('is in the Domain & email stack block of the posted roll-up', async () => {
+      const step = slackSteps.find((s) => s.key === 'slack.wave1_rollup')!;
+      const out = await step.runReal({ run: { id: 'run-1' }, mode: 'live', attempt: 1, logEvent: async () => {} } as any);
+      expect(out.posted).toBe(true);
+      const blocks = stored.posted[0].blocks as any[];
+      const stack = blocks.find((b) => b.type === 'section' && String(b.text?.text).includes('*Domain & email stack*'));
+      expect(stack.text.text).toContain("↳ *Action:* connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account.");
+      expect(stack.text.text).toContain('*Settings → Email Services → + Add Service → Mailgun*');
+    });
   });
 });

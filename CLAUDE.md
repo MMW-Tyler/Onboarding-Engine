@@ -330,6 +330,28 @@ terms (see "2027 program terms").
   If GHL ever adds an API for it, do it in `provisionSubaccountReal` and drop
   the action line.
 
+## Connecting mg.<domain> in ClinicWhiz (2026-12-16)
+
+- **What went wrong:** the website team built The Young Lab's ClinicWhiz
+  forms assuming the client's sending domain was already connected. It was
+  not: the engine makes `mg.<domain>` in **MMW's own Mailgun account** and
+  writes its DNS, but nothing connects it to the client's GHL sub-account, so
+  the sub-account kept sending from LeadConnector's shared sender
+  (`mg.msgsndr.net`). The team's Claude then tried **Dedicated Domains** three
+  times. That registers the domain in LeadConnector's own Mailgun and fails
+  ("Domain Validation Failed") for a domain that already lives in MMW's.
+- **The working setup** (Dermagnify): sub-account *Settings > Email Services >
+  + Add Service > Mailgun*, domain `mg.<domain>`, then select it as the
+  default provider. It needs MMW's Mailgun API key, so Tyler does it.
+- **So it is a manual step on the roll-up:** once `mailgun.verify` succeeds,
+  `slack.wave1_rollup` puts an action line for it right under the Mailgun
+  verification line (text and blocks). The domain comes from the verify
+  output, else `mg.<purchased domain>`. While the domain is still propagating
+  the line says to wait until Mailgun shows it verified. Nothing is said when
+  the verify step flagged, failed, was skipped or was simulated.
+- The engine could add the service itself only if GHL had an API for Email
+  Services; none is documented, so do not guess one.
+
 ## Production URL + Zapier wiring (IMPORTANT - stop asking the user for this)
 
 - **Live service URL: `https://onboarding-engine-h299.onrender.com`**

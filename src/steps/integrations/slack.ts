@@ -980,6 +980,27 @@ export function buildWave1Content(
     if (k === 'dns.ghl_records' && done(s) && purchasedDomain) {
       stackLines.push(`        ↳ *Action:* the branded domain is *${brandedHost}.${purchasedDomain}*. In this client's GHL sub-account go to *Settings → Business Profile* and add *${brandedHost}.${purchasedDomain}* as the branded domain.`);
     }
+    // The engine makes mg.<domain> in MMW's own Mailgun account and writes its
+    // DNS, but nothing connects it to the client's ClinicWhiz (GHL) sub-account,
+    // so the sub-account keeps sending from LeadConnector's shared sender. The
+    // connect needs MMW's Mailgun API key, so it is Tyler's step. The trap
+    // (The Young Lab, 2026-12-16): Email Services opens a "Create Dedicated
+    // Domain" popup, and Dedicated Domains registers the domain in
+    // LeadConnector's own Mailgun, which fails for a domain that already lives
+    // in MMW's. The working setup is Dermagnify's: + Add Service > Mailgun, set
+    // as the default provider.
+    if (k === 'mailgun.verify' && s === 'succeeded') {
+      const v = out(k);
+      const mg = (typeof v.domain === 'string' && v.domain) || (purchasedDomain ? `mg.${purchasedDomain}` : '');
+      if (mg) {
+        stackLines.push(
+          `        ↳ *Action:* connect *${mg}* in this client's ClinicWhiz sub-account${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
+            `Go to *Settings → Email Services → + Add Service → Mailgun*, enter *${mg}*, then select it as the *default* provider. ` +
+            `Do NOT use the "Create Dedicated Domain" popup or *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun and fails for MMW's domains. ` +
+            `It needs MMW's Mailgun API key, so Tyler does this one. Until then the sub-account sends from LeadConnector's shared sender.`,
+        );
+      }
+    }
     if (k === 'warmup.enroll' && done(s)) {
       const inbox = assignedInbox ? `*${assignedInbox}*` : 'the assigned inbox';
       stackLines.push(`        ↳ *Action:* the engine picked the next inbox in the rotation: ${inbox}. Attach *${purchasedDomain || 'the new domain'}* to it by opening this run in the dashboard and clicking *Warmup setup* for the SMTP values to paste in.`);
