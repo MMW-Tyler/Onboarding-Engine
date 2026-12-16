@@ -138,7 +138,7 @@ export async function callApi<T = any>(
 function summarizeError(body: unknown, status: number): string {
   if (body && typeof body === 'object') {
     const b = body as Record<string, unknown>;
-    const msg = b.message ?? b.error ?? b.error_description ?? (b.errors && JSON.stringify(b.errors));
+    const msg = b.message ?? b.error ?? b.error_description ?? b.Reason ?? b.Description ?? (b.errors && JSON.stringify(b.errors));
     if (msg) return String(msg);
   }
   if (typeof body === 'string' && body.length > 0) return body.slice(0, 300);

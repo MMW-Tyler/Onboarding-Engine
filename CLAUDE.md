@@ -745,9 +745,11 @@ with the URL sees that client's portal.
   run's domain plus every `mg.*` domain in Mailgun: MX on `mg` in public DNS,
   Namecheap `EmailType`, forwarders, the four tracking settings, and a verdict
   (`clean`, `needs_backfill`, `skip_has_forwarders`, `skip_other_mail_settings`,
-  `check_by_hand`). It takes a minute or two.
-- **Backfill for older clients:** retry `dns.mailgun_records` and
-  `mailgun.tracking` on the run (`POST /runs/:id/steps/<key>/retry`). Runs
+  `check_by_hand`). It takes a minute or two. Since the https standard
+  (2026-12-16), a domain on http is off the standard on that alone, so it
+  reads `needs_backfill`.
+- **Backfill for older clients:** retry `dns.mailgun_records`,
+  `mailgun.tracking` and `mailgun.tracking_https` on the run (`POST /runs/:id/steps/<key>/retry`). Runs
   created before 2026-11-11 have no `mailgun.tracking` row; `retryStep` now
   creates the row when the run's recipe includes the step. Run the audit first,
   skip anything it marks `skip_*`, and get Tyler's OK: these are live DNS and
@@ -769,21 +771,29 @@ with the URL sees that client's portal.
      processing | active | expired | error, plus `error`).
   2. Active: `PUT /v4/domains/{d}` `web_scheme=https` if needed, read back,
      succeed. Re-running on an https domain writes nothing.
-  3. Not active: never leave the domain on https (a domain on https without
-     an active certificate breaks every tracked URL), so it is set back to
-     http with a warn. Processing: wait. Expired: `PUT /v2/x509/{host}`
-     (renew), wait.
-  4. None or error: only once Mailgun sees the tracking CNAME
+  3. A domain on https whose certificate is known to be unusable (`none`,
+     `expired`, `error`) is set back to http with a warn, because https
+     without a certificate breaks every tracked URL. If that switch does not
+     take, the step fails loudly. `processing` (can be a renewal while the
+     old certificate still serves) and `unknown` (a status the step cannot
+     read) only wait: they never undo a working https domain.
+  4. Expired: `PUT /v2/x509/{host}` (renew), wait.
+  5. None or error: only once Mailgun sees the tracking CNAME
      (`<host> -> mailgun.org`) as valid (`trackingCnameValid`; if not,
-     `PUT /v3/domains/{d}/verify` and wait), `POST /v2/x509/{host}` (409 =
-     already under way), then wait. After an `error` it asks again on the
-     first check of a (re)try and every 15th, not every minute, because Let's
-     Encrypt limits failed validations per host per hour.
-  The last check flags with "still uses http tracking ... retry this step".
-  Mail is unaffected either way.
+     `PUT /v3/domains/{d}/verify` and wait), `POST /v2/x509/{host}`, then
+     wait. After an `error` it asks again on the first check of a (re)try
+     and every 15th, not every minute, because Let's Encrypt limits failed
+     validations per host per hour. Mailgun does not document what a 409
+     means: it is accepted, and on the re-ask after an `error` it is logged
+     and the renew call is tried too.
+  Nothing is requested on the last check. The last check flags with "still
+  uses http tracking ... retry this step" (or, for a domain left on https,
+  "certificate is not confirmed active"). Mail is unaffected either way.
+  The status read is tolerant: a string, or an object's own `status`.
 - **Nothing waits on it:** it is not in `slack.wave1_rollup`'s soft
   dependencies or `phase0.gate`'s, so a slow certificate never holds up Wave 1.
-  The roll-up's tracking line says https follows once the certificate is issued.
+  The roll-up reads its row only for the tracking line: "https" once it has
+  succeeded, else that https follows once the certificate is issued.
 - **The Mailgun UI hides the protocol's Edit button until the tracking CNAME
   shows Verified** on the domain's DNS Records tab (Check status re-verifies).
   Young Lab's showed Unverified although DNS was right.

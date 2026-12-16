@@ -549,6 +549,8 @@ const W1_ASSET_STEPS = [
   'mailgun.add_domain',
   'mailgun.tracking',
   'mailgun.verify',
+  // Read for the tracking line only: the roll-up never waits on it.
+  'mailgun.tracking_https',
   'warmup.enroll',
   'crawl.detect_platform',
 ];
@@ -972,7 +974,11 @@ export function buildWave1Content(
     if (k === 'namecheap.purchase_domain' && s === 'succeeded' && out(k).domain) line += `: \`${out(k).domain}\``;
     if (k === 'mailgun.verify' && s === 'succeeded') line += `: ${out(k).verified ? 'verified' : `${out(k).state ?? 'pending'} (propagating)`}`;
     if (k === 'dns.mailgun_records' && done(s)) line += dmarcNote(out(k).dmarc) + mxNote(out(k).mx, stat('mailgun.verify') === 'succeeded' ? out('mailgun.verify') : null) + dkimNote(stat('mailgun.verify') === 'succeeded' ? out('mailgun.verify') : null);
-    if (k === 'mailgun.tracking' && s === 'succeeded') line += ': click off, opens on, unsubscribe off; tracking switches to https once Mailgun issues its certificate';
+    if (k === 'mailgun.tracking' && s === 'succeeded') {
+      line += stat('mailgun.tracking_https') === 'succeeded'
+        ? ': click off, opens on, unsubscribe off, https'
+        : ': click off, opens on, unsubscribe off; tracking switches to https once Mailgun issues its certificate';
+    }
     if ((s === 'flagged' || s === 'failed') && err(k)) line += ` — ${err(k)}`;
     stackLines.push(line);
 

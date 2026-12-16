@@ -377,29 +377,45 @@ export function trackingCnameValid(host: string, sending: MailgunDnsRecord[]): b
 
 type CertStatus = { status: 'none' | 'processing' | 'active' | 'expired' | 'error' | 'unknown'; error?: string | null };
 
+/** Mailgun documents `status` as a string; an object's own status/state is read too rather than guessed. */
+function certStatusValue(raw: unknown): string | undefined {
+  if (typeof raw === 'string') return raw.toLowerCase();
+  if (raw && typeof raw === 'object') {
+    const v = (raw as Record<string, unknown>).status ?? (raw as Record<string, unknown>).state;
+    if (typeof v === 'string') return v.toLowerCase();
+  }
+  return undefined;
+}
+
 /** GET /v2/x509/{host}/status; a 404 means no certificate was ever requested. */
 async function certStatus(ctx: StepContext, host: string): Promise<CertStatus> {
   const res = await callApi<any>(ctx, `${baseUrl()}/v2/x509/${host}/status`, 'mailgun.x509.status', {
     method: 'GET', headers: authHeaders(), okStatuses: [404],
   });
   if (res.status === 404) return { status: 'none' };
-  const s = res.body?.status;
+  const s = certStatusValue(res.body?.status);
+  const e = res.body?.error;
   return {
     status: s === 'processing' || s === 'active' || s === 'expired' || s === 'error' ? s : 'unknown',
-    error: typeof res.body?.error === 'string' ? res.body.error : null,
+    error: typeof e === 'string' && e ? e : null,
   };
 }
+
+const lastCheck = (ctx: StepContext) => ctx.attempt >= (ctx.step?.max_attempts ?? HTTPS_POLL_ATTEMPTS);
 
 /**
  * Not done yet: throw so the 'poll' profile re-claims the step in a minute. The
  * last attempt says plainly what is left, because the runner then flags it.
  */
-function notYet(ctx: StepContext, name: string, why: string): never {
+function notYet(ctx: StepContext, name: string, scheme: string | null, why: string): never {
   const max = ctx.step?.max_attempts ?? HTTPS_POLL_ATTEMPTS;
-  if (ctx.attempt >= max) {
+  if (lastCheck(ctx)) {
     throw new Error(
-      `mailgun.tracking_https: ${name} still uses http tracking after ${ctx.attempt} checks: ${why}. ` +
-        'Mail is unaffected (http tracking still works). Retry this step once the problem is fixed.',
+      scheme === 'https'
+        ? `mailgun.tracking_https: ${name} is on https tracking but its certificate is not confirmed active after ${ctx.attempt} checks: ${why}. ` +
+            "Check the domain's tracking certificate in Mailgun, then retry this step."
+        : `mailgun.tracking_https: ${name} still uses http tracking after ${ctx.attempt} checks: ${why}. ` +
+            'Mail is unaffected (http tracking still works). Retry this step once the problem is fixed.',
     );
   }
   throw new Error(`mailgun.tracking_https: waiting (${ctx.attempt}/${max}): ${why}`);
@@ -420,7 +436,7 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
 
   const dom = await callApi<any>(ctx, `${base}/v3/domains/${name}`, 'mailgun.domains.get', { method: 'GET', headers });
   const host = trackingHost(name, dom.body);
-  const scheme = dom.body?.domain?.web_scheme ?? null;
+  let scheme: string | null = dom.body?.domain?.web_scheme ?? null;
   const cert = await certStatus(ctx, host);
 
   if (cert.status === 'active') {
@@ -430,22 +446,33 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
     return { domain: name, tracking_host: host, certificate: 'active', web_scheme: 'https', changed: ['web_scheme'] };
   }
 
-  // https links on a host without an active certificate fail in the reader's
-  // browser, so never leave (or put) a domain on https while the certificate is
-  // missing or expired: go back to http, which always works, until it is active.
-  if (scheme === 'https') {
+  // https links on a host without a certificate fail in the reader's browser,
+  // so a domain on https whose certificate is known to be missing, expired or
+  // failed goes back to http (which always works) until it is active. Only
+  // then: 'processing' can be a renewal while the old certificate still serves,
+  // and 'unknown' is a status we could not read, so neither undoes a working
+  // https domain.
+  if (scheme === 'https' && (cert.status === 'none' || cert.status === 'expired' || cert.status === 'error')) {
     const after = await setScheme(ctx, name, 'http');
+    if (after !== 'http') {
+      throw new Error(
+        `mailgun.tracking_https: ${name} is on https with certificate status ${cert.status}, and setting it back to http did not take ` +
+          `(web_scheme=${after}). Tracked opens may not load: set the tracking protocol to http in Mailgun.`,
+      );
+    }
+    scheme = 'http';
     await ctx.logEvent({
       level: 'warn', endpoint: 'mailgun.tracking_https',
-      parsed_error: `${name} was on https with certificate status ${cert.status}; set back to http (now ${after}) until the certificate is active`,
+      parsed_error: `${name} was on https with certificate status ${cert.status}; set back to http until the certificate is active`,
     });
   }
 
-  if (cert.status === 'processing') notYet(ctx, name, `Mailgun is still issuing the certificate for ${host}`);
+  if (cert.status === 'processing') notYet(ctx, name, scheme, `Mailgun is still issuing the certificate for ${host}`);
+  if (cert.status === 'unknown') notYet(ctx, name, scheme, `Mailgun returned a certificate status this step does not know for ${host}`);
 
   if (cert.status === 'expired') {
-    await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.regenerate', { method: 'PUT', headers, okStatuses: [409] });
-    notYet(ctx, name, `the certificate for ${host} had expired; asked Mailgun to renew it`);
+    if (!lastCheck(ctx)) await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.regenerate', { method: 'PUT', headers, okStatuses: [409] });
+    notYet(ctx, name, scheme, lastCheck(ctx) ? `the certificate for ${host} has expired` : `the certificate for ${host} had expired; asked Mailgun to renew it`);
   }
 
   // No certificate (or a failed one): request it, but only once the tracking
@@ -456,25 +483,33 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
   if (!trackingCnameValid(host, sending)) {
     const v = await callApi<any>(ctx, `${base}/v3/domains/${name}/verify`, 'mailgun.domains.verify', { method: 'PUT', headers });
     sending = (v.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
-    if (!trackingCnameValid(host, sending)) notYet(ctx, name, `Mailgun does not see the tracking CNAME ${host} -> mailgun.org yet (DNS may still be propagating)`);
+    if (!trackingCnameValid(host, sending)) notYet(ctx, name, scheme, `Mailgun does not see the tracking CNAME ${host} -> mailgun.org yet (DNS may still be propagating)`);
   }
 
   if (cert.status === 'error') {
     // A failed issue stays failed until asked again. Ask on the first check of a
-    // (re)try and then every 15th, not every minute: Let's Encrypt limits failed
-    // validations per host per hour.
-    if (ctx.attempt === 1 || ctx.attempt % 15 === 0) {
-      await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
+    // (re)try and then every 15th, never on the last and not every minute: Let's
+    // Encrypt limits failed validations per host per hour. Mailgun does not
+    // document what 409 means here, so a 409 is logged and the renew call
+    // (PUT) is tried too.
+    if (!lastCheck(ctx) && (ctx.attempt === 1 || ctx.attempt % 15 === 0)) {
+      const post = await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
+      if (post.status === 409) {
+        const put = await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.regenerate', { method: 'PUT', headers, okStatuses: [400, 404, 409] });
+        await ctx.logEvent({
+          level: 'warn', endpoint: 'mailgun.tracking_https',
+          parsed_error: `${host}: the certificate request after a failed issue answered 409; the renew call answered ${put.status}`,
+        });
+      }
     }
-    notYet(ctx, name, `Mailgun could not issue the certificate for ${host}${cert.error ? ` (${cert.error})` : ''}`);
+    notYet(ctx, name, scheme, `Mailgun could not issue the certificate for ${host}${cert.error ? ` (${cert.error})` : ''}`);
   }
 
-  if (cert.status === 'unknown') notYet(ctx, name, `Mailgun returned an unexpected certificate status for ${host}`);
-
-  // 'none': request it. Mailgun issues it in the background (202) and a 409
-  // means a request is already under way.
-  await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
-  notYet(ctx, name, `requested a certificate for ${host}`);
+  // 'none': request it. Mailgun issues it in the background (202), after which
+  // the status reads 'processing', so this does not repeat; a 409 (not
+  // documented by Mailgun) is accepted and the next check reads the status.
+  if (!lastCheck(ctx)) await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
+  notYet(ctx, name, scheme, lastCheck(ctx) ? `Mailgun has no certificate for ${host}` : `requested a certificate for ${host}`);
 }
 
 async function trackingHttpsDry(ctx: StepContext): Promise<Record<string, unknown>> {

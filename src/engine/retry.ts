@@ -9,6 +9,7 @@ import type { RetryProfile, SafetyClass } from '../types.js';
  *   AI synthesis : 2, exp
  *   costly (Namecheap) : 1, none - a human investigates
  *   poll : many attempts at a FIXED 60s gap - "wait for someone else's async job"
+ *          (the WhizHQ crawl report, Mailgun's tracking certificate)
  */
 
 interface ProfileSpec {
