@@ -771,8 +771,9 @@ with the URL sees that client's portal.
      processing | active | expired | error, plus `error`).
   2. Active: `PUT /v4/domains/{d}` `web_scheme=https` if needed, read back,
      succeed. Re-running on an https domain writes nothing.
-  3. A domain on https whose certificate is known to be unusable (`none`,
-     `expired`, `error`) is set back to http with a warn, because https
+  3. A domain on https whose certificate is known to be unusable (`none`
+     with a valid tracking CNAME, `expired`, `error`) is set back to http
+     with a warn, because https
      without a certificate breaks every tracked URL. If that switch does not
      take, the step fails loudly. `processing` (can be a renewal while the
      old certificate still serves) and `unknown` (a status the step cannot
@@ -792,7 +793,8 @@ with the URL sees that client's portal.
   The status read is tolerant: a string, or an object's own `status` or
   `state`, lowercased; an unknown value is quoted in the message. A 404 on
   an https domain is trusted as `none` only while Mailgun sees the tracking
-  CNAME; otherwise the step waits and leaves https alone. Checked on
+  CNAME (re-verified first, since Mailgun's cached answer lags); otherwise
+  the step waits and leaves https alone. Checked on
   2026-12-16: the status endpoint reports `active` for a certificate made in
   Mailgun's UI (Young Lab).
 - **Nothing waits on it:** it is not in `slack.wave1_rollup`'s soft

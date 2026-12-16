@@ -398,7 +398,7 @@ async function certStatus(ctx: StepContext, host: string): Promise<CertStatus> {
   return {
     status: s === 'processing' || s === 'active' || s === 'expired' || s === 'error' ? s : 'unknown',
     error: typeof e === 'string' && e ? e : null,
-    raw: s ?? JSON.stringify(res.body?.status ?? null).slice(0, 80),
+    raw: (s ?? JSON.stringify(res.body?.status ?? null)).slice(0, 80) || 'empty',
   };
 }
 
@@ -453,12 +453,26 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
   // then: 'processing' can be a renewal while the old certificate still serves,
   // and 'unknown' is a status we could not read, so neither undoes a working
   // https domain.
-  // A 404 ('none') is only trusted while Mailgun sees the tracking CNAME: if it
-  // does not, the 404 may come from a wrongly derived host, and going back to
-  // http would not help a host whose CNAME is broken anyway (http needs it too).
-  const cnameNow = trackingCnameValid(host, (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[]);
-  if (scheme === 'https' && cert.status === 'none' && !cnameNow) {
-    notYet(ctx, name, scheme, `Mailgun has no certificate for ${host} and does not see its tracking CNAME; left on https, check the domain in Mailgun`);
+  // Mailgun's view of the tracking CNAME. Its cached answer lags (Young Lab's
+  // read Unverified while DNS was right), so it is re-verified before any
+  // decision rests on it, at most once per check.
+  let sending = (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
+  let cnameOk = trackingCnameValid(host, sending);
+  let reverified = false;
+  const reverify = async () => {
+    const v = await callApi<any>(ctx, `${base}/v3/domains/${name}/verify`, 'mailgun.domains.verify', { method: 'PUT', headers });
+    sending = (v.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
+    cnameOk = trackingCnameValid(host, sending);
+    reverified = true;
+  };
+
+  // A 404 ('none') on an https domain is only trusted while Mailgun sees the
+  // tracking CNAME: if it does not, the 404 may come from a wrongly derived
+  // host, and going back to http would not help a host whose CNAME is broken
+  // anyway (http needs it too).
+  if (scheme === 'https' && cert.status === 'none' && !cnameOk) {
+    await reverify();
+    if (!cnameOk) notYet(ctx, name, scheme, `Mailgun has no certificate for ${host} and does not see its tracking CNAME, so it was left on https`);
   }
   if (scheme === 'https' && (cert.status === 'none' || cert.status === 'expired' || cert.status === 'error')) {
     const after = await setScheme(ctx, name, 'http');
@@ -487,11 +501,9 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
   // CNAME resolves. Right after dns.mailgun_records it is usually still
   // propagating; re-verifying makes Mailgun look again instead of waiting for
   // its own schedule.
-  let sending = (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
-  if (!trackingCnameValid(host, sending)) {
-    const v = await callApi<any>(ctx, `${base}/v3/domains/${name}/verify`, 'mailgun.domains.verify', { method: 'PUT', headers });
-    sending = (v.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
-    if (!trackingCnameValid(host, sending)) notYet(ctx, name, scheme, `Mailgun does not see the tracking CNAME ${host} -> mailgun.org yet (DNS may still be propagating)`);
+  if (!cnameOk) {
+    if (!reverified) await reverify();
+    if (!cnameOk) notYet(ctx, name, scheme, `Mailgun does not see the tracking CNAME ${host} -> mailgun.org yet (DNS may still be propagating)`);
   }
 
   if (cert.status === 'error') {

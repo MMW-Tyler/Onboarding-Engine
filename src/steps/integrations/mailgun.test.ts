@@ -19,6 +19,7 @@ const mg = vi.hoisted(() => ({
   certBody: undefined as unknown,
   postStatus: 202,
   domainGetFails: false,
+  verifySending: undefined as unknown[] | undefined,
 }));
 vi.mock('../../lib/http.js', () => ({
   // Like the real callApi: a status of 400 or more throws unless okStatuses lists it.
@@ -48,7 +49,7 @@ vi.mock('../../lib/http.js', () => ({
     } else if (path.endsWith('/verify') || /^\/v3\/domains\/[^/]+$/.test(path)) {
       body = path.endsWith('/verify') && mg.verifyBare
         ? { domain: { state: mg.state } }
-        : { domain: { state: mg.state, web_scheme: mg.webScheme, ...(mg.webPrefix ? { web_prefix: mg.webPrefix } : {}) }, receiving_dns_records: mg.receiving, sending_dns_records: mg.sending };
+        : { domain: { state: mg.state, web_scheme: mg.webScheme, ...(mg.webPrefix ? { web_prefix: mg.webPrefix } : {}) }, receiving_dns_records: mg.receiving, sending_dns_records: path.endsWith('/verify') && mg.verifySending ? mg.verifySending : mg.sending };
     }
     if (status >= 400 && !(opts.okStatuses ?? []).includes(status)) throw new Error(`${label}: HTTP ${status}`);
     return { status, ok: status < 400, body, raw: JSON.stringify(body) };
@@ -102,6 +103,7 @@ beforeEach(() => {
   mg.certBody = undefined;
   mg.postStatus = 202;
   mg.domainGetFails = false;
+  mg.verifySending = undefined;
 });
 
 describe('mailgun.tracking - the MMW tracking standard', () => {
@@ -264,12 +266,26 @@ describe('mailgun.tracking_https - certificate first, then https', () => {
     expect(mg.webScheme).toBe('http');
   });
 
-  it('does not trust a 404 on an https domain whose tracking CNAME Mailgun does not see', async () => {
+  it('does not trust a 404 on an https domain whose tracking CNAME Mailgun does not see, even after re-verifying', async () => {
     mg.webScheme = 'https';
     mg.sending = [SPF, TXT_KEY, { ...TRACK, valid: 'unknown' }];
     await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/left on https/);
-    expect(writes()).toEqual([]);
+    expect(writes().map((c) => new URL(c.url).pathname)).toEqual(['/v3/domains/mg.dermagnifypx.com/verify']);
     expect(mg.webScheme).toBe('https');
+    mg.calls.length = 0;
+    const last = ctxFor();
+    (last as any).attempt = HTTPS_POLL_ATTEMPTS;
+    await expect(step('mailgun.tracking_https').runReal(last)).rejects.toThrow(/not confirmed active after 45 checks.*left on https/);
+  });
+
+  it('re-verifies a stale CNAME on an https domain with no certificate, then goes back to http and requests one', async () => {
+    mg.webScheme = 'https';
+    mg.sending = [SPF, TXT_KEY, { ...TRACK, valid: 'unknown' }];
+    mg.verifySending = [SPF, TXT_KEY, TRACK];
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/requested a certificate/);
+    expect(mg.webScheme).toBe('http');
+    expect(paths().filter((p) => p.endsWith('/verify'))).toHaveLength(1);
+    expect(paths()).toContain(`POST /v2/x509/${HOST}`);
   });
 
   it('fails loudly when the switch back to http does not take', async () => {
