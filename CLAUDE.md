@@ -809,7 +809,10 @@ with the URL sees that client's portal.
   row on runs made before this). Domains with no engine run are switched in
   Mailgun's UI (domain > Settings > Tracking protocol > Edit > Generate
   certificate). The email-stack audit now lists `web_scheme=http` as off the
-  standard. All of MMW's Mailgun domains were switched on 2026-12-16.
+  standard. MMW's existing domains (208 in Mailgun on 2026-12-16) are switched
+  by a one-off script outside this repo, `mailgun-https-sweep/` in the
+  project folder (same rules as this step); its report lists any domain left
+  on http (no valid tracking CNAME, or a certificate Mailgun could not issue).
 
 ## DKIM on mg.<domain>: the keys Mailgun actually signs with (2026-12-07)
 
