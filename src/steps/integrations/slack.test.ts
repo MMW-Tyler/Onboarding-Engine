@@ -447,9 +447,9 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
   it('says Tyler connects the domain, how, and to stay out of Dedicated Domains', () => {
     const line = action(STEPS)!;
     expect(line).toMatch(/^ {8}↳ \*Action:\* for Tyler, since it needs MMW's Mailgun API key: connect \*mg\.theyounglabpx\.com\* in this client's ClinicWhiz \(GHL\) sub-account\. /);
-    expect(line).toContain('*Settings → Email Services → SMTP Service → + Add Service → Mailgun*, enter *mg.theyounglabpx.com*, then select it as the *default* provider.');
-    expect(line).toContain('Close the "Create Dedicated Domain" popup and do NOT use *Dedicated Domains*');
-    expect(line).toContain("LeadConnector's own Mailgun");
+    expect(line).toContain('Go to *Settings → Email Services*, close the "Create Dedicated Domain" popup, then *SMTP Service → + Add Service → Mailgun*, enter *mg.theyounglabpx.com*, and select it as the *default* provider.');
+    expect(line).toContain('Do NOT use *Dedicated Domains*: that registers the domain in LeadConnector\'s own Mailgun, which fails because the domain already lives in MMW\'s Mailgun.');
+    expect(line).toContain("Until it is connected, the sub-account sends from LeadConnector's shared sender.");
     expect(line).not.toContain('once Mailgun shows it verified');
     expect(line).not.toContain('—');
   });
@@ -495,7 +495,7 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
     it('is in the copy-paste roll-up text', async () => {
       const text = await buildWave1RollupText('run-1');
       expect(text).toContain("↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *mg.theyounglabpx.com* in this client's ClinicWhiz (GHL) sub-account.");
-      expect(text).toContain('do NOT use *Dedicated Domains*');
+      expect(text).toContain('Do NOT use *Dedicated Domains*');
     });
 
     it('is in the Domain & email stack block of the posted roll-up', async () => {
@@ -505,7 +505,7 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
       const blocks = stored.posted[0].blocks as any[];
       const stack = blocks.find((b) => b.type === 'section' && String(b.text?.text).includes('*Domain & email stack*'));
       expect(stack.text.text).toContain("↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *mg.theyounglabpx.com* in this client's ClinicWhiz (GHL) sub-account.");
-      expect(stack.text.text).toContain('*Settings → Email Services → SMTP Service → + Add Service → Mailgun*');
+      expect(stack.text.text).toContain('then *SMTP Service → + Add Service → Mailgun*');
     });
   });
 });

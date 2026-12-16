@@ -987,17 +987,17 @@ export function buildWave1Content(
     // (The Young Lab, 2026-12-16): Email Services opens a "Create Dedicated
     // Domain" popup, and Dedicated Domains registers the domain in
     // LeadConnector's own Mailgun, which fails for a domain that already lives
-    // in MMW's. The working setup is Dermagnify's: + Add Service > Mailgun, set
-    // as the default provider.
+    // in MMW's. The working setup is Dermagnify's: SMTP Service > + Add Service >
+    // Mailgun, set as the default provider.
     if (k === 'mailgun.verify' && s === 'succeeded') {
       const v = out(k);
       const mg = (typeof v.domain === 'string' && v.domain) || (purchasedDomain ? `mg.${purchasedDomain}` : '');
       if (mg) {
         stackLines.push(
           `        ↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *${mg}* in this client's ClinicWhiz (GHL) sub-account${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
-            `Go to *Settings → Email Services → SMTP Service → + Add Service → Mailgun*, enter *${mg}*, then select it as the *default* provider. ` +
-            `Close the "Create Dedicated Domain" popup and do NOT use *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun, which fails because it already lives in MMW's. ` +
-            `Until then the sub-account sends from LeadConnector's shared sender.`,
+            `Go to *Settings → Email Services*, close the "Create Dedicated Domain" popup, then *SMTP Service → + Add Service → Mailgun*, enter *${mg}*, and select it as the *default* provider. ` +
+            `Do NOT use *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun, which fails because the domain already lives in MMW's Mailgun. ` +
+            `Until it is connected, the sub-account sends from LeadConnector's shared sender.`,
         );
       }
     }
