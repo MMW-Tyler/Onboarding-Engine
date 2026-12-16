@@ -341,8 +341,8 @@ terms (see "2027 program terms").
   times. That registers the domain in LeadConnector's own Mailgun and fails
   ("Domain Validation Failed") for a domain that already lives in MMW's.
 - **The working setup** (Dermagnify): sub-account *Settings > Email Services >
-  + Add Service > Mailgun*, domain `mg.<domain>`, then select it as the
-  default provider. It needs MMW's Mailgun API key, so Tyler does it.
+  SMTP Service > + Add Service > Mailgun*, domain `mg.<domain>`, then select it
+  as the default provider. It needs MMW's Mailgun API key, so Tyler does it.
 - **So it is a manual step on the roll-up:** once `mailgun.verify` succeeds,
   `slack.wave1_rollup` puts an action line for it right under the Mailgun
   verification line (text and blocks). The domain comes from the verify
@@ -351,6 +351,11 @@ terms (see "2027 program terms").
   the verify step flagged, failed, was skipped or was simulated.
 - The engine could add the service itself only if GHL had an API for Email
   Services; none is documented, so do not guess one.
+- **Not yet a checklist step.** The ClickUp onboarding sample lists mention
+  HIPAA in task 2.1's description but say nothing about this step, and WhizHQ's
+  Onboarding Manager has no checkable step for any of the three (this, HIPAA,
+  the `go.` branded domain). A proposal waiting on Tyler:
+  `Whiz HQ/_context/onboarding-checklist-clinicwhiz-items.md`.
 
 ## Production URL + Zapier wiring (IMPORTANT - stop asking the user for this)
 

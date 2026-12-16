@@ -994,10 +994,10 @@ export function buildWave1Content(
       const mg = (typeof v.domain === 'string' && v.domain) || (purchasedDomain ? `mg.${purchasedDomain}` : '');
       if (mg) {
         stackLines.push(
-          `        ↳ *Action:* connect *${mg}* in this client's ClinicWhiz sub-account${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
-            `Go to *Settings → Email Services → + Add Service → Mailgun*, enter *${mg}*, then select it as the *default* provider. ` +
-            `Do NOT use the "Create Dedicated Domain" popup or *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun and fails for MMW's domains. ` +
-            `It needs MMW's Mailgun API key, so Tyler does this one. Until then the sub-account sends from LeadConnector's shared sender.`,
+          `        ↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *${mg}* in this client's ClinicWhiz (GHL) sub-account${v.verified ? '' : ', once Mailgun shows it verified'}. ` +
+            `Go to *Settings → Email Services → SMTP Service → + Add Service → Mailgun*, enter *${mg}*, then select it as the *default* provider. ` +
+            `Close the "Create Dedicated Domain" popup and do NOT use *Dedicated Domains*: that registers the domain in LeadConnector's own Mailgun, which fails because it already lives in MMW's. ` +
+            `Until then the sub-account sends from LeadConnector's shared sender.`,
         );
       }
     }

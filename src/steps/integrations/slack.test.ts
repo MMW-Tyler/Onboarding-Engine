@@ -444,13 +444,12 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
   const lines = (steps: Record<string, any>) => buildWave1Content(run, new Map<string, any>(Object.entries(steps)), true).stackLines;
   const action = (steps: Record<string, any>) => lines(steps).find((l) => l.includes('Email Services'));
 
-  it('tells Tyler how to connect the domain, and warns off Dedicated Domains', () => {
+  it('says Tyler connects the domain, how, and to stay out of Dedicated Domains', () => {
     const line = action(STEPS)!;
-    expect(line).toMatch(/^ {8}↳ \*Action:\* connect \*mg\.theyounglabpx\.com\* in this client's ClinicWhiz sub-account\. /);
-    expect(line).toContain('*Settings → Email Services → + Add Service → Mailgun*, enter *mg.theyounglabpx.com*, then select it as the *default* provider.');
-    expect(line).toContain('Do NOT use the "Create Dedicated Domain" popup or *Dedicated Domains*');
+    expect(line).toMatch(/^ {8}↳ \*Action:\* for Tyler, since it needs MMW's Mailgun API key: connect \*mg\.theyounglabpx\.com\* in this client's ClinicWhiz \(GHL\) sub-account\. /);
+    expect(line).toContain('*Settings → Email Services → SMTP Service → + Add Service → Mailgun*, enter *mg.theyounglabpx.com*, then select it as the *default* provider.');
+    expect(line).toContain('Close the "Create Dedicated Domain" popup and do NOT use *Dedicated Domains*');
     expect(line).toContain("LeadConnector's own Mailgun");
-    expect(line).toContain("It needs MMW's Mailgun API key, so Tyler does this one.");
     expect(line).not.toContain('once Mailgun shows it verified');
     expect(line).not.toContain('—');
   });
@@ -464,7 +463,7 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
 
   it('says to wait for verification while DNS is still propagating', () => {
     const line = action({ ...STEPS, 'mailgun.verify': verify({ domain: 'mg.theyounglabpx.com', state: 'unverified', verified: false }) })!;
-    expect(line).toContain("connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account, once Mailgun shows it verified.");
+    expect(line).toContain("connect *mg.theyounglabpx.com* in this client's ClinicWhiz (GHL) sub-account, once Mailgun shows it verified.");
   });
 
   it('falls back to mg.<purchased domain> when the verify output has no domain', () => {
@@ -479,6 +478,11 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
     expect(action(withoutVerify)).toBeUndefined();
   });
 
+  it('says nothing when there is no domain to name', () => {
+    const steps = { 'mailgun.verify': verify({ state: 'active', verified: true }) };
+    expect(buildWave1Content({ ...run, domain: undefined }, new Map<string, any>(Object.entries(steps)), true).stackLines.some((l) => l.includes('Email Services'))).toBe(false);
+  });
+
   describe('as posted and as copy-paste text', () => {
     beforeEach(() => {
       stored.run = { ...run, slack_channel_id: 'C123' };
@@ -490,8 +494,8 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
 
     it('is in the copy-paste roll-up text', async () => {
       const text = await buildWave1RollupText('run-1');
-      expect(text).toContain("↳ *Action:* connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account.");
-      expect(text).toContain('Do NOT use the "Create Dedicated Domain" popup');
+      expect(text).toContain("↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *mg.theyounglabpx.com* in this client's ClinicWhiz (GHL) sub-account.");
+      expect(text).toContain('do NOT use *Dedicated Domains*');
     });
 
     it('is in the Domain & email stack block of the posted roll-up', async () => {
@@ -500,8 +504,8 @@ describe('Wave 1 roll-up - connecting the Mailgun domain in ClinicWhiz', () => {
       expect(out.posted).toBe(true);
       const blocks = stored.posted[0].blocks as any[];
       const stack = blocks.find((b) => b.type === 'section' && String(b.text?.text).includes('*Domain & email stack*'));
-      expect(stack.text.text).toContain("↳ *Action:* connect *mg.theyounglabpx.com* in this client's ClinicWhiz sub-account.");
-      expect(stack.text.text).toContain('*Settings → Email Services → + Add Service → Mailgun*');
+      expect(stack.text.text).toContain("↳ *Action:* for Tyler, since it needs MMW's Mailgun API key: connect *mg.theyounglabpx.com* in this client's ClinicWhiz (GHL) sub-account.");
+      expect(stack.text.text).toContain('*Settings → Email Services → SMTP Service → + Add Service → Mailgun*');
     });
   });
 });
