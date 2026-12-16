@@ -37,6 +37,7 @@ export const recipes: Record<string, string[]> = {
     'dns.mailgun_records',
     'dns.ghl_records',
     'mailgun.verify',
+    'mailgun.tracking_https',
     'warmup.enroll',
     'ghl.provision_subaccount',
     // Hand the client off to WhizHQ (the mmw-platform app): create the client,
@@ -66,6 +67,7 @@ export const recipes: Record<string, string[]> = {
     'dns.mailgun_records',
     'dns.ghl_records',
     'mailgun.verify',
+    'mailgun.tracking_https',
     'warmup.enroll',
   ],
 
@@ -94,6 +96,7 @@ export const recipes: Record<string, string[]> = {
     'dns.mailgun_records',
     'dns.ghl_records',
     'mailgun.verify',
+    'mailgun.tracking_https',
     'warmup.enroll',
   ],
 

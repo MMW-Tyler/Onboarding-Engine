@@ -379,7 +379,7 @@ describe('buildWave1Content - MX records and tracking on the stack lines', () =>
   it('shows the tracking line only for runs that have the step', () => {
     expect(lines({}).some((l) => l.includes('Mailgun tracking settings'))).toBe(false);
     const withStep = lines({ 'mailgun.tracking': { status: 'succeeded', output_json: {} } });
-    expect(withStep).toContain('✅  Mailgun tracking settings: click off, opens on, unsubscribe off, http');
+    expect(withStep).toContain('✅  Mailgun tracking settings: click off, opens on, unsubscribe off; tracking switches to https once Mailgun issues its certificate');
   });
 });
 

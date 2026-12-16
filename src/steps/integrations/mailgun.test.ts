@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { StepContext } from '../../types.js';
-import { mailgunSteps, mxStatus, dkimStatus, signingDkim, readTracking, trackingDiff, TRACKING_STANDARD } from './mailgun.js';
+import { mailgunSteps, mxStatus, dkimStatus, signingDkim, readTracking, trackingDiff, toggleDiff, trackingHost, trackingCnameValid, TRACKING_STANDARD, HTTPS_POLL_ATTEMPTS } from './mailgun.js';
 
 // Mailgun is reached through callApi; record each call and answer from a fake domain.
 const mg = vi.hoisted(() => ({
@@ -12,6 +12,10 @@ const mg = vi.hoisted(() => ({
   state: 'active',
   ignoreWrites: false,
   verifyBare: false,
+  cert: 'none' as string,
+  certError: null as string | null,
+  issueOnPost: 'processing',
+  webPrefix: undefined as string | undefined,
 }));
 vi.mock('../../lib/http.js', () => ({
   callApi: async (_ctx: unknown, url: string, _label: string, opts: { method?: string; form?: Record<string, string> } = {}) => {
@@ -19,19 +23,26 @@ vi.mock('../../lib/http.js', () => ({
     mg.calls.push({ method, url, form: opts.form });
     const path = new URL(url).pathname;
     let body: unknown = {};
+    let status = 200;
     if (method === 'PUT' && !mg.ignoreWrites) {
       const which = path.match(/\/tracking\/(click|open|unsubscribe)$/)?.[1] as 'click' | 'open' | 'unsubscribe' | undefined;
       if (which) mg.tracking[which] = opts.form!.active === 'true';
       else if (path.startsWith('/v4/domains/') && opts.form?.web_scheme) mg.webScheme = opts.form.web_scheme;
+      else if (/^\/v2\/x509\/[^/]+$/.test(path)) mg.cert = mg.issueOnPost;
+    }
+    if (method === 'POST' && /^\/v2\/x509\/[^/]+$/.test(path)) { mg.cert = mg.issueOnPost; status = 202; body = { message: 'Received', location: path + '/status' }; }
+    if (/^\/v2\/x509\/[^/]+\/status$/.test(path)) {
+      if (mg.cert === 'none') { status = 404; body = { Description: 'not found' }; }
+      else body = { status: mg.cert, error: mg.certError };
     }
     if (path.endsWith('/tracking')) {
       body = { tracking: { click: { active: mg.tracking.click }, open: { active: mg.tracking.open }, unsubscribe: { active: mg.tracking.unsubscribe } } };
     } else if (path.endsWith('/verify') || /^\/v3\/domains\/[^/]+$/.test(path)) {
       body = path.endsWith('/verify') && mg.verifyBare
         ? { domain: { state: mg.state } }
-        : { domain: { state: mg.state, web_scheme: mg.webScheme }, receiving_dns_records: mg.receiving, sending_dns_records: mg.sending };
+        : { domain: { state: mg.state, web_scheme: mg.webScheme, ...(mg.webPrefix ? { web_prefix: mg.webPrefix } : {}) }, receiving_dns_records: mg.receiving, sending_dns_records: mg.sending };
     }
-    return { status: 200, ok: true, body, raw: JSON.stringify(body) };
+    return { status, ok: true, body, raw: JSON.stringify(body) };
   },
 }));
 vi.mock('../../config.js', async (importOriginal) => {
@@ -75,11 +86,15 @@ beforeEach(() => {
   mg.state = 'active';
   mg.ignoreWrites = false;
   mg.verifyBare = false;
+  mg.cert = 'none';
+  mg.certError = null;
+  mg.issueOnPost = 'processing';
+  mg.webPrefix = undefined;
 });
 
 describe('mailgun.tracking - the MMW tracking standard', () => {
-  it('is click off, opens on, unsubscribe off, http', () => {
-    expect(TRACKING_STANDARD).toEqual({ click: false, open: true, unsubscribe: false, web_scheme: 'http' });
+  it('is click off, opens on, unsubscribe off, https', () => {
+    expect(TRACKING_STANDARD).toEqual({ click: false, open: true, unsubscribe: false, web_scheme: 'https' });
   });
 
   it('turns click tracking and unsubscribes off on a new domain, and leaves the rest alone', async () => {
@@ -91,16 +106,25 @@ describe('mailgun.tracking - the MMW tracking standard', () => {
     expect(out).toMatchObject({ domain: 'mg.dermagnifypx.com', changed: ['click', 'unsubscribe'], after: { click: false, open: true, unsubscribe: false, web_scheme: 'http' } });
   });
 
-  it('fixes html-only click tracking, opens that are off, and an https tracking protocol', async () => {
+  it('fixes html-only click tracking and opens that are off, and never touches the protocol', async () => {
     mg.tracking = { click: 'htmlonly', open: false, unsubscribe: false };
     mg.webScheme = 'https';
     const out = await step('mailgun.tracking').runReal(ctxFor());
     expect(writes().map((c) => [new URL(c.url).pathname, c.form])).toEqual([
       ['/v3/domains/mg.dermagnifypx.com/tracking/click', { active: 'false' }],
       ['/v3/domains/mg.dermagnifypx.com/tracking/open', { active: 'true' }],
-      ['/v4/domains/mg.dermagnifypx.com', { web_scheme: 'http' }],
     ]);
-    expect(out.changed).toEqual(['click', 'open', 'web_scheme']);
+    expect(out.changed).toEqual(['click', 'open']);
+    expect(mg.webScheme).toBe('https');
+  });
+
+  it('succeeds on an http domain: the protocol is mailgun.tracking_https\'s job', async () => {
+    mg.tracking = { click: false, open: true, unsubscribe: false };
+    mg.webScheme = 'http';
+    const out = await step('mailgun.tracking').runReal(ctxFor());
+    expect(writes()).toEqual([]);
+    expect(out.changed).toEqual([]);
+    expect(toggleDiff({ click: false, open: true, unsubscribe: false, web_scheme: 'http' })).toEqual([]);
   });
 
   it('writes nothing on a domain already at the standard (safe to re-run)', async () => {
@@ -131,6 +155,104 @@ describe('mailgun.tracking - the MMW tracking standard', () => {
   it('runs right after the domain is created', () => {
     expect(step('mailgun.tracking').dependsOn).toEqual(['mailgun.add_domain']);
     expect(step('mailgun.tracking').safetyClass).toBe('reversible-write');
+  });
+});
+
+describe('mailgun.tracking_https - certificate first, then https', () => {
+  const HOST = 'email.mg.dermagnifypx.com';
+  const paths = () => mg.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`);
+  const schemeWrites = () => writes().filter((c) => c.form?.web_scheme);
+
+  it('requests the certificate for the tracking host when there is none, and keeps http meanwhile', async () => {
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/waiting \(1\/45\): requested a certificate for email\.mg\.dermagnifypx\.com/);
+    expect(paths()).toContain(`POST /v2/x509/${HOST}`);
+    expect(schemeWrites()).toEqual([]);
+  });
+
+  it('waits while Mailgun is issuing it', async () => {
+    mg.cert = 'processing';
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/still issuing/);
+    expect(paths().filter((p) => p.startsWith('POST'))).toEqual([]);
+    expect(schemeWrites()).toEqual([]);
+  });
+
+  it('switches to https once the certificate is active, and reads it back', async () => {
+    mg.cert = 'active';
+    const out = await step('mailgun.tracking_https').runReal(ctxFor());
+    expect(schemeWrites().map((c) => [new URL(c.url).pathname, c.form])).toEqual([['/v4/domains/mg.dermagnifypx.com', { web_scheme: 'https' }]]);
+    expect(out).toEqual({ domain: 'mg.dermagnifypx.com', tracking_host: HOST, certificate: 'active', web_scheme: 'https', changed: ['web_scheme'] });
+  });
+
+  it('writes nothing on a domain already on https with an active certificate (safe to re-run)', async () => {
+    mg.cert = 'active';
+    mg.webScheme = 'https';
+    const out = await step('mailgun.tracking_https').runReal(ctxFor());
+    expect(writes()).toEqual([]);
+    expect(out.changed).toEqual([]);
+  });
+
+  it('fails when Mailgun does not take the https setting', async () => {
+    mg.cert = 'active';
+    mg.ignoreWrites = true;
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/still shows web_scheme=http/);
+  });
+
+  it('does not ask for a certificate before the tracking CNAME resolves; re-verifies instead', async () => {
+    mg.sending = [SPF, TXT_KEY, { ...TRACK, valid: 'unknown' }];
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/does not see the tracking CNAME/);
+    expect(paths()).toContain('PUT /v3/domains/mg.dermagnifypx.com/verify');
+    expect(paths().filter((p) => p.includes('/v2/x509/') && !p.endsWith('/status'))).toEqual([]);
+  });
+
+  it('says plainly on its last check that the domain stays on http', async () => {
+    mg.cert = 'processing';
+    const ctx = ctxFor();
+    (ctx as any).attempt = HTTPS_POLL_ATTEMPTS;
+    await expect(step('mailgun.tracking_https').runReal(ctx)).rejects.toThrow(/still uses http tracking after 45 checks.*Retry this step/);
+  });
+
+  it('puts a domain on https without an active certificate back on http, and renews an expired one', async () => {
+    mg.cert = 'expired';
+    mg.webScheme = 'https';
+    const ctx = ctxFor();
+    await expect(step('mailgun.tracking_https').runReal(ctx)).rejects.toThrow(/had expired; asked Mailgun to renew it/);
+    expect(mg.webScheme).toBe('http');
+    expect(paths()).toContain(`PUT /v2/x509/${HOST}`);
+    expect(ctx.events.some((e) => e.level === 'warn' && /set back to http/.test(e.parsed_error))).toBe(true);
+  });
+
+  it('asks again after a failed issue on the first check, not on every check', async () => {
+    mg.cert = 'error';
+    mg.certError = 'challenge failed';
+    mg.issueOnPost = 'error';
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/could not issue the certificate.*challenge failed/);
+    expect(paths()).toContain(`POST /v2/x509/${HOST}`);
+    mg.calls.length = 0;
+    const second = ctxFor();
+    (second as any).attempt = 2;
+    await expect(step('mailgun.tracking_https').runReal(second)).rejects.toThrow(/could not issue/);
+    expect(paths().filter((p) => p.startsWith('POST'))).toEqual([]);
+  });
+
+  it('uses the domain\'s own tracking prefix when it has one', () => {
+    expect(trackingHost('mg.x.com', { domain: { web_prefix: 'track' } })).toBe('track.mg.x.com');
+    expect(trackingHost('mg.x.com', { domain: {} })).toBe('email.mg.x.com');
+    expect(trackingCnameValid('email.mg.dermagnifypx.com', [TRACK])).toBe(true);
+    expect(trackingCnameValid('email.mg.dermagnifypx.com', [{ ...TRACK, valid: 'invalid' }])).toBe(false);
+    expect(trackingCnameValid('track.mg.dermagnifypx.com', [TRACK])).toBe(false);
+  });
+
+  it('dry run reads and writes nothing', async () => {
+    const out = await step('mailgun.tracking_https').runDry(ctxFor());
+    expect(mg.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    expect(out).toMatchObject({ simulated: true, tracking_host: HOST, certificate: 'none', web_scheme: 'http', tracking_cname_valid: true });
+  });
+
+  it('runs after verify and polls; nothing in Wave 1 waits on it', () => {
+    const s = step('mailgun.tracking_https');
+    expect(s.dependsOn).toEqual(['mailgun.verify']);
+    expect(s.retryProfile).toBe('poll');
+    expect(s.maxAttempts).toBe(HTTPS_POLL_ATTEMPTS);
   });
 });
 

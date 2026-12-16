@@ -730,15 +730,17 @@ with the URL sees that client's portal.
   and returns `mx_valid`; a verified domain without valid MX gets a warning on
   the roll-up's DNS line (while still propagating it only says "not confirmed").
 - **Tracking standard (Lori, Nov 2026): click tracking OFF, open tracking ON,
-  unsubscribes OFF, tracking protocol http.** The tracking host
-  `email.mg.<domain>` has no TLS certificate, so Mailgun's rewritten links and
-  unsubscribe links are http and mail clients flag them "dangerous link". A new
-  Mailgun domain comes with click tracking ON. New step **`mailgun.tracking`**
-  (after `mailgun.add_domain`, reversible-write) reads the settings, writes only
-  what differs (`PUT /v3/domains/{d}/tracking/click|open|unsubscribe` with
-  `active=true|false`, `PUT /v4/domains/{d}` with `web_scheme=http`), reads
-  back, and fails if Mailgun still shows the old value. Dry run reads and
-  reports the differences. Never turn click tracking on for a client domain.
+  unsubscribes OFF.** Mailgun's rewritten links and unsubscribe links were
+  flagged by mail clients as "dangerous link". A new Mailgun domain comes with
+  click tracking ON. Step **`mailgun.tracking`** (after `mailgun.add_domain`,
+  reversible-write) reads the settings, writes only what differs
+  (`PUT /v3/domains/{d}/tracking/click|open|unsubscribe` with
+  `active=true|false`), reads back, and fails if Mailgun still shows the old
+  value. Dry run reads and reports the differences. Never turn click tracking
+  on for a client domain. The protocol was http until 2026-12-16 and is now
+  https, set by a separate step: see "HTTPS tracking" below. `mailgun.tracking`
+  no longer touches `web_scheme` at all (it used to set http, which would undo
+  https on a retry).
 - **Audit:** `GET /audit/email-stack` is read-only and reports, for every live
   run's domain plus every `mg.*` domain in Mailgun: MX on `mg` in public DNS,
   Namecheap `EmailType`, forwarders, the four tracking settings, and a verdict
@@ -750,6 +752,47 @@ with the URL sees that client's portal.
   creates the row when the run's recipe includes the step. Run the audit first,
   skip anything it marks `skip_*`, and get Tyler's OK: these are live DNS and
   Mailgun writes.
+
+## HTTPS tracking (2026-12-16)
+
+- **Why:** the open pixel (and any tracked link) was `http://email.mg.<domain>/...`
+  because the tracking host had no TLS certificate. Mailgun now issues one
+  (Let's Encrypt, renewed by Mailgun about every 60 days; MMW's Scale plan
+  includes it). Tested end to end on `mg.theyounglabpx.com` on 2026-12-16
+  (https pixel loads, SPF/DKIM/DMARC pass, inbox), then Tyler switched the
+  standard: `TRACKING_STANDARD.web_scheme` is `https`.
+- **Step `mailgun.tracking_https`** (after `mailgun.verify`, reversible-write,
+  `poll` profile, 45 checks a minute apart). Certificate endpoints take the
+  TRACKING HOST, not the sending domain: `<web_prefix>.mg.<domain>`, `email`
+  by default (`trackingHost`).
+  1. `GET /v2/x509/{host}/status` (404 = never requested; else `status`
+     processing | active | expired | error, plus `error`).
+  2. Active: `PUT /v4/domains/{d}` `web_scheme=https` if needed, read back,
+     succeed. Re-running on an https domain writes nothing.
+  3. Not active: never leave the domain on https (a domain on https without
+     an active certificate breaks every tracked URL), so it is set back to
+     http with a warn. Processing: wait. Expired: `PUT /v2/x509/{host}`
+     (renew), wait.
+  4. None or error: only once Mailgun sees the tracking CNAME
+     (`<host> -> mailgun.org`) as valid (`trackingCnameValid`; if not,
+     `PUT /v3/domains/{d}/verify` and wait), `POST /v2/x509/{host}` (409 =
+     already under way), then wait. After an `error` it asks again on the
+     first check of a (re)try and every 15th, not every minute, because Let's
+     Encrypt limits failed validations per host per hour.
+  The last check flags with "still uses http tracking ... retry this step".
+  Mail is unaffected either way.
+- **Nothing waits on it:** it is not in `slack.wave1_rollup`'s soft
+  dependencies or `phase0.gate`'s, so a slow certificate never holds up Wave 1.
+  The roll-up's tracking line says https follows once the certificate is issued.
+- **The Mailgun UI hides the protocol's Edit button until the tracking CNAME
+  shows Verified** on the domain's DNS Records tab (Check status re-verifies).
+  Young Lab's showed Unverified although DNS was right.
+- **Backfill:** retry `mailgun.tracking_https` on a run
+  (`POST /runs/:id/steps/mailgun.tracking_https/retry`; `retryStep` creates the
+  row on runs made before this). Domains with no engine run are switched in
+  Mailgun's UI (domain > Settings > Tracking protocol > Edit > Generate
+  certificate). The email-stack audit now lists `web_scheme=http` as off the
+  standard. All of MMW's Mailgun domains were switched on 2026-12-16.
 
 ## DKIM on mg.<domain>: the keys Mailgun actually signs with (2026-12-07)
 

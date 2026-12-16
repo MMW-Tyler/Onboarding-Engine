@@ -244,16 +244,25 @@ async function verifyDomainDry(ctx: StepContext): Promise<Record<string, unknown
 // --- tracking (the MMW standard for every client sending domain) ---
 
 /**
- * Mailgun tracking standard (Lori, Nov 2026): click tracking OFF, open tracking
- * ON, unsubscribes OFF, tracking protocol http.
+ * Mailgun tracking standard: click tracking OFF, open tracking ON, unsubscribes
+ * OFF (Lori, Nov 2026), tracking protocol https (Tyler, 2026-12-16).
  *
- * Why: the tracking host email.mg.<domain> has no TLS certificate, so the links
- * Mailgun rewrites for click tracking (and its unsubscribe links) are http and
- * mail clients flag them as "dangerous link". Open tracking is a pixel, which
- * is not flagged. A new Mailgun domain comes with click tracking ON, and the
- * engine never changed it until 2026-11-11.
+ * Why: Mailgun's rewritten links (click tracking) and unsubscribe links were
+ * flagged by mail clients as "dangerous link", so those stay off. Open tracking
+ * is a pixel, which is not flagged. A new Mailgun domain comes with click
+ * tracking ON, and the engine never changed it until 2026-11-11.
+ *
+ * The protocol was http while the tracking host email.mg.<domain> had no TLS
+ * certificate. Mailgun now issues one (Let's Encrypt, renewed on its own), and
+ * https was tested end to end on mg.theyounglabpx.com on 2026-12-16. https needs
+ * that certificate to be active first, and the certificate needs the tracking
+ * CNAME live in DNS, so web_scheme is NOT written by mailgun.tracking (which runs
+ * before DNS exists): mailgun.tracking_https does it after mailgun.verify.
  */
-export const TRACKING_STANDARD = { click: false, open: true, unsubscribe: false, web_scheme: 'http' } as const;
+export const TRACKING_STANDARD = { click: false, open: true, unsubscribe: false, web_scheme: 'https' } as const;
+
+/** The settings mailgun.tracking writes. web_scheme is mailgun.tracking_https's. */
+export const TRACKING_TOGGLES = ['click', 'open', 'unsubscribe'] as const;
 
 export interface TrackingState {
   click: boolean | 'htmlonly' | null;
@@ -282,6 +291,11 @@ export function trackingDiff(state: TrackingState): (keyof TrackingState)[] {
   return (Object.keys(TRACKING_STANDARD) as (keyof TrackingState)[]).filter((k) => state[k] !== TRACKING_STANDARD[k]);
 }
 
+/** Only the click / open / unsubscribe settings that differ: what mailgun.tracking fixes. */
+export function toggleDiff(state: TrackingState): (typeof TRACKING_TOGGLES)[number][] {
+  return TRACKING_TOGGLES.filter((k) => state[k] !== TRACKING_STANDARD[k]);
+}
+
 async function getTracking(ctx: StepContext, name: string): Promise<TrackingState> {
   const base = baseUrl();
   const headers = authHeaders();
@@ -296,25 +310,20 @@ async function trackingReal(ctx: StepContext): Promise<Record<string, unknown>> 
   const name = sendingDomain(ctx);
 
   const before = await getTracking(ctx, name);
-  const changed = trackingDiff(before);
+  const changed = toggleDiff(before);
 
   // Write only what differs, so a re-run on a domain already at the standard
-  // makes no changes at all.
+  // makes no changes at all. Never web_scheme: before 2026-12-16 this step set
+  // it to http, which would undo a domain's https; mailgun.tracking_https owns it.
   for (const key of changed) {
-    if (key === 'web_scheme') {
-      await callApi(ctx, `${base}/v4/domains/${name}`, 'mailgun.domains.update', {
-        method: 'PUT', headers, form: { web_scheme: TRACKING_STANDARD.web_scheme },
-      });
-    } else {
-      await callApi(ctx, `${base}/v3/domains/${name}/tracking/${key}`, `mailgun.tracking.${key}`, {
-        method: 'PUT', headers, form: { active: String(TRACKING_STANDARD[key]) },
-      });
-    }
+    await callApi(ctx, `${base}/v3/domains/${name}/tracking/${key}`, `mailgun.tracking.${key}`, {
+      method: 'PUT', headers, form: { active: String(TRACKING_STANDARD[key]) },
+    });
   }
 
   // Read back: the step only succeeds when Mailgun shows the standard.
   const after = changed.length ? await getTracking(ctx, name) : before;
-  const still = trackingDiff(after);
+  const still = toggleDiff(after);
   if (still.length) {
     throw new Error(`mailgun.tracking: ${name} is still off the standard after the update: ${still.map((k) => `${k}=${after[k]}`).join(', ')}`);
   }
@@ -327,7 +336,7 @@ async function trackingDry(ctx: StepContext): Promise<Record<string, unknown>> {
   // failed read is reported, not thrown.
   try {
     const before = await getTracking(ctx, name);
-    const wouldChange = trackingDiff(before);
+    const wouldChange = toggleDiff(before);
     return simulated({
       domain: name,
       current: before,
@@ -335,11 +344,157 @@ async function trackingDry(ctx: StepContext): Promise<Record<string, unknown>> {
       note: wouldChange.length ? 'dry-run: differences reported, nothing written' : 'dry-run: already at the standard',
     });
   } catch (e) {
+    const { click, open, unsubscribe } = TRACKING_STANDARD;
     return simulated({
       domain: name,
-      would_set: TRACKING_STANDARD,
+      would_set: { click, open, unsubscribe },
       note: `dry-run: could not read current tracking settings (${(e as Error).message.slice(0, 120)}); live sets the standard`,
     });
+  }
+}
+
+// --- tracking_https (certificate for the tracking host, then web_scheme https) ---
+
+/** Polls (one a minute, see retry.ts 'poll') before giving up: ~45 minutes. */
+export const HTTPS_POLL_ATTEMPTS = 45;
+
+/** The host Mailgun serves opens and clicks on: <web_prefix>.<sending domain>, "email" by default. */
+export function trackingHost(sendingDomainName: string, domainBody: any): string {
+  const prefix = domainBody?.domain?.web_prefix;
+  return `${typeof prefix === 'string' && prefix ? prefix : 'email'}.${sendingDomainName}`;
+}
+
+/**
+ * Does Mailgun see the tracking CNAME (<host> -> mailgun.org) as valid? Mailgun
+ * issues the certificate with an HTTP-01 challenge through that CNAME, so asking
+ * before it resolves only earns a failed validation from Let's Encrypt.
+ */
+export function trackingCnameValid(host: string, sending: MailgunDnsRecord[]): boolean {
+  return (sending ?? []).some(
+    (r) => (r.record_type ?? '').toUpperCase() === 'CNAME' && (r.name ?? '').toLowerCase() === host.toLowerCase() && r.valid === 'valid',
+  );
+}
+
+type CertStatus = { status: 'none' | 'processing' | 'active' | 'expired' | 'error' | 'unknown'; error?: string | null };
+
+/** GET /v2/x509/{host}/status; a 404 means no certificate was ever requested. */
+async function certStatus(ctx: StepContext, host: string): Promise<CertStatus> {
+  const res = await callApi<any>(ctx, `${baseUrl()}/v2/x509/${host}/status`, 'mailgun.x509.status', {
+    method: 'GET', headers: authHeaders(), okStatuses: [404],
+  });
+  if (res.status === 404) return { status: 'none' };
+  const s = res.body?.status;
+  return {
+    status: s === 'processing' || s === 'active' || s === 'expired' || s === 'error' ? s : 'unknown',
+    error: typeof res.body?.error === 'string' ? res.body.error : null,
+  };
+}
+
+/**
+ * Not done yet: throw so the 'poll' profile re-claims the step in a minute. The
+ * last attempt says plainly what is left, because the runner then flags it.
+ */
+function notYet(ctx: StepContext, name: string, why: string): never {
+  const max = ctx.step?.max_attempts ?? HTTPS_POLL_ATTEMPTS;
+  if (ctx.attempt >= max) {
+    throw new Error(
+      `mailgun.tracking_https: ${name} still uses http tracking after ${ctx.attempt} checks: ${why}. ` +
+        'Mail is unaffected (http tracking still works). Retry this step once the problem is fixed.',
+    );
+  }
+  throw new Error(`mailgun.tracking_https: waiting (${ctx.attempt}/${max}): ${why}`);
+}
+
+async function setScheme(ctx: StepContext, name: string, scheme: 'http' | 'https'): Promise<string | null> {
+  await callApi(ctx, `${baseUrl()}/v4/domains/${name}`, 'mailgun.domains.update', {
+    method: 'PUT', headers: authHeaders(), form: { web_scheme: scheme },
+  });
+  const back = await callApi<any>(ctx, `${baseUrl()}/v3/domains/${name}`, 'mailgun.domains.get', { method: 'GET', headers: authHeaders() });
+  return typeof back.body?.domain?.web_scheme === 'string' ? back.body.domain.web_scheme : null;
+}
+
+async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unknown>> {
+  const base = baseUrl();
+  const headers = authHeaders();
+  const name = sendingDomain(ctx);
+
+  const dom = await callApi<any>(ctx, `${base}/v3/domains/${name}`, 'mailgun.domains.get', { method: 'GET', headers });
+  const host = trackingHost(name, dom.body);
+  const scheme = dom.body?.domain?.web_scheme ?? null;
+  const cert = await certStatus(ctx, host);
+
+  if (cert.status === 'active') {
+    if (scheme === 'https') return { domain: name, tracking_host: host, certificate: 'active', web_scheme: 'https', changed: [] };
+    const after = await setScheme(ctx, name, 'https');
+    if (after !== 'https') throw new Error(`mailgun.tracking_https: ${name} still shows web_scheme=${after} after setting https`);
+    return { domain: name, tracking_host: host, certificate: 'active', web_scheme: 'https', changed: ['web_scheme'] };
+  }
+
+  // https links on a host without an active certificate fail in the reader's
+  // browser, so never leave (or put) a domain on https while the certificate is
+  // missing or expired: go back to http, which always works, until it is active.
+  if (scheme === 'https') {
+    const after = await setScheme(ctx, name, 'http');
+    await ctx.logEvent({
+      level: 'warn', endpoint: 'mailgun.tracking_https',
+      parsed_error: `${name} was on https with certificate status ${cert.status}; set back to http (now ${after}) until the certificate is active`,
+    });
+  }
+
+  if (cert.status === 'processing') notYet(ctx, name, `Mailgun is still issuing the certificate for ${host}`);
+
+  if (cert.status === 'expired') {
+    await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.regenerate', { method: 'PUT', headers, okStatuses: [409] });
+    notYet(ctx, name, `the certificate for ${host} had expired; asked Mailgun to renew it`);
+  }
+
+  // No certificate (or a failed one): request it, but only once the tracking
+  // CNAME resolves. Right after dns.mailgun_records it is usually still
+  // propagating; re-verifying makes Mailgun look again instead of waiting for
+  // its own schedule.
+  let sending = (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
+  if (!trackingCnameValid(host, sending)) {
+    const v = await callApi<any>(ctx, `${base}/v3/domains/${name}/verify`, 'mailgun.domains.verify', { method: 'PUT', headers });
+    sending = (v.body?.sending_dns_records ?? []) as MailgunDnsRecord[];
+    if (!trackingCnameValid(host, sending)) notYet(ctx, name, `Mailgun does not see the tracking CNAME ${host} -> mailgun.org yet (DNS may still be propagating)`);
+  }
+
+  if (cert.status === 'error') {
+    // A failed issue stays failed until asked again. Ask on the first check of a
+    // (re)try and then every 15th, not every minute: Let's Encrypt limits failed
+    // validations per host per hour.
+    if (ctx.attempt === 1 || ctx.attempt % 15 === 0) {
+      await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
+    }
+    notYet(ctx, name, `Mailgun could not issue the certificate for ${host}${cert.error ? ` (${cert.error})` : ''}`);
+  }
+
+  if (cert.status === 'unknown') notYet(ctx, name, `Mailgun returned an unexpected certificate status for ${host}`);
+
+  // 'none': request it. Mailgun issues it in the background (202) and a 409
+  // means a request is already under way.
+  await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.create', { method: 'POST', headers, okStatuses: [409] });
+  notYet(ctx, name, `requested a certificate for ${host}`);
+}
+
+async function trackingHttpsDry(ctx: StepContext): Promise<Record<string, unknown>> {
+  const name = sendingDomain(ctx);
+  // The domain may not exist yet in a dry run, so a failed read is reported, not thrown.
+  try {
+    const dom = await callApi<any>(ctx, `${baseUrl()}/v3/domains/${name}`, 'mailgun.domains.get', { method: 'GET', headers: authHeaders() });
+    const host = trackingHost(name, dom.body);
+    const scheme = dom.body?.domain?.web_scheme ?? null;
+    const cert = await certStatus(ctx, host);
+    const cname = trackingCnameValid(host, (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[]);
+    const note =
+      cert.status === 'active'
+        ? scheme === 'https' ? 'dry-run: already https' : 'dry-run: live would set web_scheme https'
+        : cname
+          ? `dry-run: live would request (or wait for) the certificate, then set https`
+          : 'dry-run: live would wait for the tracking CNAME, then request the certificate';
+    return simulated({ domain: name, tracking_host: host, certificate: cert.status, web_scheme: scheme, tracking_cname_valid: cname, note });
+  } catch (e) {
+    return simulated({ domain: name, note: `dry-run: could not read the domain (${(e as Error).message.slice(0, 120)}); live sets https once its certificate is active` });
   }
 }
 
@@ -356,6 +511,22 @@ export const mailgunSteps: Step[] = [
     isApplicable: () => true,
     runReal: trackingReal,
     runDry: trackingDry,
+  },
+  {
+    // Certificate for the tracking host, then web_scheme https. After verify,
+    // because Mailgun issues the certificate through the tracking CNAME that
+    // dns.mailgun_records writes. Polls once a minute (certificate issue and DNS
+    // propagation are someone else's clock). Nothing waits on it: not the
+    // roll-up and not phase0.gate, so a slow certificate never holds up Wave 1.
+    key: 'mailgun.tracking_https',
+    wave: 1,
+    safetyClass: 'reversible-write',
+    dependsOn: ['mailgun.verify'],
+    maxAttempts: HTTPS_POLL_ATTEMPTS,
+    retryProfile: 'poll',
+    isApplicable: () => true,
+    runReal: trackingHttpsReal,
+    runDry: trackingHttpsDry,
   },
   {
     key: 'mailgun.add_domain',
