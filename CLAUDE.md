@@ -789,7 +789,12 @@ with the URL sees that client's portal.
   Nothing is requested on the last check. The last check flags with "still
   uses http tracking ... retry this step" (or, for a domain left on https,
   "certificate is not confirmed active"). Mail is unaffected either way.
-  The status read is tolerant: a string, or an object's own `status`.
+  The status read is tolerant: a string, or an object's own `status` or
+  `state`, lowercased; an unknown value is quoted in the message. A 404 on
+  an https domain is trusted as `none` only while Mailgun sees the tracking
+  CNAME; otherwise the step waits and leaves https alone. Checked on
+  2026-12-16: the status endpoint reports `active` for a certificate made in
+  Mailgun's UI (Young Lab).
 - **Nothing waits on it:** it is not in `slack.wave1_rollup`'s soft
   dependencies or `phase0.gate`'s, so a slow certificate never holds up Wave 1.
   The roll-up reads its row only for the tracking line: "https" once it has

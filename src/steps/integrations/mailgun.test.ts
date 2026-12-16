@@ -235,7 +235,7 @@ describe('mailgun.tracking_https - certificate first, then https', () => {
     mg.cert = 'active';
     mg.webScheme = 'https';
     mg.certBody = { status: 'pending_review' };
-    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/status this step does not know/);
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/status this step does not know.*\(pending_review\)/);
     expect(writes()).toEqual([]);
     const last = ctxFor();
     (last as any).attempt = HTTPS_POLL_ATTEMPTS;
@@ -255,6 +255,21 @@ describe('mailgun.tracking_https - certificate first, then https', () => {
     await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/requested a certificate/);
     expect(mg.webScheme).toBe('http');
     expect(paths()).toContain(`POST /v2/x509/${HOST}`);
+  });
+
+  it('puts a domain on https whose certificate failed back on http', async () => {
+    mg.cert = 'error';
+    mg.webScheme = 'https';
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/could not issue/);
+    expect(mg.webScheme).toBe('http');
+  });
+
+  it('does not trust a 404 on an https domain whose tracking CNAME Mailgun does not see', async () => {
+    mg.webScheme = 'https';
+    mg.sending = [SPF, TXT_KEY, { ...TRACK, valid: 'unknown' }];
+    await expect(step('mailgun.tracking_https').runReal(ctxFor())).rejects.toThrow(/left on https/);
+    expect(writes()).toEqual([]);
+    expect(mg.webScheme).toBe('https');
   });
 
   it('fails loudly when the switch back to http does not take', async () => {

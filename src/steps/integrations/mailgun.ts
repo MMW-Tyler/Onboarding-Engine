@@ -375,7 +375,7 @@ export function trackingCnameValid(host: string, sending: MailgunDnsRecord[]): b
   );
 }
 
-type CertStatus = { status: 'none' | 'processing' | 'active' | 'expired' | 'error' | 'unknown'; error?: string | null };
+type CertStatus = { status: 'none' | 'processing' | 'active' | 'expired' | 'error' | 'unknown'; error?: string | null; raw?: string };
 
 /** Mailgun documents `status` as a string; an object's own status/state is read too rather than guessed. */
 function certStatusValue(raw: unknown): string | undefined {
@@ -398,6 +398,7 @@ async function certStatus(ctx: StepContext, host: string): Promise<CertStatus> {
   return {
     status: s === 'processing' || s === 'active' || s === 'expired' || s === 'error' ? s : 'unknown',
     error: typeof e === 'string' && e ? e : null,
+    raw: s ?? JSON.stringify(res.body?.status ?? null).slice(0, 80),
   };
 }
 
@@ -452,6 +453,13 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
   // then: 'processing' can be a renewal while the old certificate still serves,
   // and 'unknown' is a status we could not read, so neither undoes a working
   // https domain.
+  // A 404 ('none') is only trusted while Mailgun sees the tracking CNAME: if it
+  // does not, the 404 may come from a wrongly derived host, and going back to
+  // http would not help a host whose CNAME is broken anyway (http needs it too).
+  const cnameNow = trackingCnameValid(host, (dom.body?.sending_dns_records ?? []) as MailgunDnsRecord[]);
+  if (scheme === 'https' && cert.status === 'none' && !cnameNow) {
+    notYet(ctx, name, scheme, `Mailgun has no certificate for ${host} and does not see its tracking CNAME; left on https, check the domain in Mailgun`);
+  }
   if (scheme === 'https' && (cert.status === 'none' || cert.status === 'expired' || cert.status === 'error')) {
     const after = await setScheme(ctx, name, 'http');
     if (after !== 'http') {
@@ -468,7 +476,7 @@ async function trackingHttpsReal(ctx: StepContext): Promise<Record<string, unkno
   }
 
   if (cert.status === 'processing') notYet(ctx, name, scheme, `Mailgun is still issuing the certificate for ${host}`);
-  if (cert.status === 'unknown') notYet(ctx, name, scheme, `Mailgun returned a certificate status this step does not know for ${host}`);
+  if (cert.status === 'unknown') notYet(ctx, name, scheme, `Mailgun returned a certificate status this step does not know for ${host} (${cert.raw})`);
 
   if (cert.status === 'expired') {
     if (!lastCheck(ctx)) await callApi(ctx, `${base}/v2/x509/${host}`, 'mailgun.x509.regenerate', { method: 'PUT', headers, okStatuses: [409] });
