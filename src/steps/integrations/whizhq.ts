@@ -555,9 +555,13 @@ async function crawlReportDry(ctx: StepContext): Promise<Record<string, unknown>
 
 // --- clickup_folder: wire the client's ClickUp folder to WhizHQ -------------
 //
-// POST /api/automation/clients/clickup-folder links the folder (and Drive
-// folder) to the WhizHQ client, adds the folder's "Client Panel" Embed view
-// (WhizHQ's live account panel), and renames the template's Master Record doc.
+// POST /api/automation/clients/clickup-folder links the folder (and the Drive
+// folder, ClinicWhiz sub-account and HubSpot company) to the WhizHQ client, so
+// the folder's Client Panel shows the right Quick links from day one. ClickUp
+// has no API for a folder's Overview bookmarks, so no step can write those;
+// the panel is where automation keeps these links right. It also adds the
+// folder's "Client Panel" Embed view (WhizHQ's live account panel) and renames
+// the template's Master Record doc.
 // Idempotent on WhizHQ's side, so a retry is safe. A ClickUp-side failure comes
 // back as clickupError with a 200: logged as a warn, the step still succeeds,
 // and WhizHQ's Onboarding Manager re-tries the view on its next live run.
@@ -569,13 +573,32 @@ async function clickupFolderReal(ctx: StepContext): Promise<Record<string, unkno
   const folderId = (ctx.run.clickup_folder_id as string | undefined) || (clone?.output?.folder_id as string | undefined);
   if (!folderId) return { wired: false, reason: 'no ClickUp folder on this run' };
   const driveFolderId = (ctx.run.drive_root_folder_id as string | undefined) || undefined;
+  const ghlLocationId = (ctx.run.ghl_location_id as string | undefined)?.trim() || undefined;
+  const hubspotCompanyId = (ctx.run.hubspot_company_id as string | undefined)?.trim() || undefined;
 
   const res = await whizCall<any>(ctx, '/api/automation/clients/clickup-folder', 'whizhq.clients.clickup_folder', {
     method: 'POST',
-    json: { clientId, folderId: String(folderId), folderName: ctx.run.client_name ?? undefined, ...(driveFolderId ? { driveFolderId } : {}) },
+    json: {
+      clientId,
+      folderId: String(folderId),
+      folderName: ctx.run.client_name ?? undefined,
+      ...(driveFolderId ? { driveFolderId } : {}),
+      ...(ghlLocationId ? { ghlLocationId } : {}),
+      ...(hubspotCompanyId ? { hubspotCompanyId } : {}),
+    },
   });
   if (res?.clickupError) {
     await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.clickup_folder', parsed_error: `Folder linked in WhizHQ, but the ClickUp view was not added: ${res.clickupError}` });
+  }
+  // WhizHQ adds a ClinicWhiz sub-account only when the client has none, so a
+  // different one already linked is kept; say so, since one of the two is wrong.
+  if (res?.systems?.ghl === 'kept') {
+    await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.clickup_folder', parsed_error: `WhizHQ already links this client to ClinicWhiz sub-account ${res.systems.kept}, so this run's sub-account ${ghlLocationId} was not added. Check which one is right.` });
+  }
+  for (const k of ['ghl', 'hubspot'] as const) {
+    if (res?.systems?.[k] === 'invalid') {
+      await ctx.logEvent({ level: 'warn', endpoint: 'whizhq.clients.clickup_folder', parsed_error: `WhizHQ rejected this run's ${k === 'ghl' ? 'ClinicWhiz location' : 'HubSpot company'} id as malformed, so it was not linked.` });
+    }
   }
   return {
     wired: true,
@@ -584,6 +607,7 @@ async function clickupFolderReal(ctx: StepContext): Promise<Record<string, unkno
     view_id: res?.viewId ?? null,
     view_created: res?.viewCreated ?? null,
     renamed_docs: res?.renamedDocs ?? [],
+    systems: res?.systems ?? null,
     clickup_error: res?.clickupError ?? null,
   };
 }
@@ -592,7 +616,7 @@ async function clickupFolderDry(ctx: StepContext): Promise<Record<string, unknow
   return simulated({
     wired: false,
     folder_id: (ctx.run.clickup_folder_id as string | undefined) ?? null,
-    note: 'would link the ClickUp folder to the WhizHQ client and add the Client Panel view',
+    note: 'would link the ClickUp folder (with the Drive, ClinicWhiz and HubSpot ids) to the WhizHQ client and add the Client Panel view',
   });
 }
 
@@ -740,14 +764,15 @@ export const whizhqSteps: Step[] = [
   },
   {
     // Link the ClickUp folder to the WhizHQ client and add the folder's Client
-    // Panel view. Hard on both halves it joins; SOFT on Drive (its id rides
-    // along when known) and on client_work (ordering only, so the panel's first
-    // load already shows the program's deliverables).
+    // Panel view. Hard on both halves it joins; SOFT on Drive, the ClinicWhiz
+    // sub-account and HubSpot (their ids ride along when known, for the panel's
+    // Quick links) and on client_work (ordering only, so the panel's first load
+    // already shows the program's deliverables).
     key: 'whizhq.clickup_folder',
     wave: 1,
     safetyClass: 'reversible-write',
     dependsOn: ['whizhq.create_client', 'clickup.clone_template'],
-    softDependsOn: ['drive.create_folders', 'clickup.client_work'],
+    softDependsOn: ['drive.create_folders', 'ghl.provision_subaccount', 'hubspot.upsert', 'clickup.client_work'],
     maxAttempts: 2,
     isApplicable: applicableWhenConfigured,
     runReal: clickupFolderReal,

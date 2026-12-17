@@ -253,7 +253,17 @@ terms (see "2027 program terms").
   folder reads as deleted with no lists for a few seconds, so the step retries
   twice before creating anything (`maxAttempts` 4).
 - **`whizhq.clickup_folder`** calls WhizHQ `POST /api/automation/clients/clickup-folder`,
-  which links the folder and Drive folder to the client, adds the folder's
+  which links the folder, the Drive folder, the ClinicWhiz sub-account
+  (`ghlLocationId`, added only when the client has none yet) and the HubSpot
+  company (`hubspotCompanyId`) to the client, so the panel's Quick links are
+  right from day one (added 2026-12-17). The ClinicWhiz row is the same
+  connection Reporting, AI Snapshot and Whizbot read, so ClinicWhiz counts as
+  connected there from day one too (Reporting's monthly draft then includes
+  its CRM data, for the team to review). If `ghl.provision_subaccount`
+  flagged, this step runs without the location id: once a retry of
+  `ghl.provision_subaccount` has written it to the run, retry this step to
+  send it (it is idempotent). A client already linked to a different
+  sub-account keeps it, and the step logs a warn naming both. It also adds the folder's
   "Client Panel" Embed view (WhizHQ `/cu/<token>`: health, open work, this
   month's deliverables, website status, program, links), and renames the
   template doc to "<client> Master Record" (`PUT /view/{docId}` renames a doc,
@@ -262,6 +272,16 @@ terms (see "2027 program terms").
   WhizHQ's Onboarding Manager re-tries the view on its next live run.
 - ClickUp caps default views at 5 on this plan, so the panel is a named tab,
   not the folder's default view.
+- **Overview bookmarks are not automatable (2026-12-17).** ClickUp has no API
+  for a folder Overview's Bookmarks card. The template used before 2026-11-23
+  carried placeholder bookmarks (a template Drive folder, the bare ClinicWhiz
+  login page, another client's HubSpot record), and every folder cloned or
+  duplicated from it kept them. Those were corrected by hand in ClickUp on
+  2026-12-17 (log: `clickup-bookmarks-2026-12-17/` in the MMW project folder),
+  and the AE template folders' placeholders were relabeled "REPLACE: ...".
+  The current template's Bookmarks card is empty; the Client Panel's Quick links are
+  the automated, always-right place for Drive, ClinicWhiz and HubSpot. Never
+  put client-specific bookmarks back on a template.
 
 ## Zap channel id is not an "existing channel" (2026-11-23)
 
